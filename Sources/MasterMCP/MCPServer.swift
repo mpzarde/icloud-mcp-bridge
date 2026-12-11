@@ -1,0 +1,148 @@
+import Foundation
+
+/// MCP over Streamable HTTP, stateless: every POST carries JSON-RPC and gets a
+/// plain JSON response. No sessions and no server-initiated messages, so GET
+/// (SSE stream) and DELETE (end session) answer 405, as the spec allows.
+final class MCPServer {
+    static let supportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
+    static let serverVersion = "0.1.0"
+
+    private let token: String
+    private let tools: ToolRegistry
+
+    private struct RPCError: Error {
+        let code: Int
+        let message: String
+    }
+
+    init(token: String, tools: ToolRegistry) {
+        self.token = token
+        self.tools = tools
+    }
+
+    func handle(_ request: HTTPRequest) async -> HTTPResponse {
+        if request.path == "/healthz" { return .text("ok", status: 200) }
+        guard isAuthorized(request) else { return .text("Not found", status: 404) }
+
+        switch request.method {
+        case "POST":
+            return await handlePost(request)
+        case "GET", "DELETE":
+            return HTTPResponse(status: 405, headers: ["Allow": "POST"])
+        default:
+            return HTTPResponse(status: 405, headers: ["Allow": "POST"])
+        }
+    }
+
+    /// Accepts /mcp/<token>, or /mcp with "Authorization: Bearer <token>".
+    private func isAuthorized(_ request: HTTPRequest) -> Bool {
+        var path = request.path
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        if path.hasPrefix("/mcp/") {
+            return Self.constantTimeEquals(String(path.dropFirst("/mcp/".count)), token)
+        }
+        if path == "/mcp", let auth = request.headers["authorization"], auth.lowercased().hasPrefix("bearer ") {
+            return Self.constantTimeEquals(String(auth.dropFirst("bearer ".count)).trimmingCharacters(in: .whitespaces), token)
+        }
+        return false
+    }
+
+    private static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        var difference: UInt8 = 0
+        for i in 0..<x.count { difference |= x[i] ^ y[i] }
+        return difference == 0
+    }
+
+    private func handlePost(_ request: HTTPRequest) async -> HTTPResponse {
+        guard let message = try? JSONSerialization.jsonObject(with: request.body, options: [.fragmentsAllowed]) else {
+            return .json(Self.errorObject(id: nil, code: -32700, message: "Parse error"), status: 400)
+        }
+        if let batch = message as? [Any] {
+            var responses: [Any] = []
+            for item in batch {
+                if let response = await handleMessage(item) { responses.append(response) }
+            }
+            return responses.isEmpty ? HTTPResponse(status: 202) : .json(responses)
+        }
+        if let response = await handleMessage(message) { return .json(response) }
+        return HTTPResponse(status: 202)
+    }
+
+    /// Returns a JSON-RPC response for requests; nil for notifications and client responses.
+    private func handleMessage(_ message: Any) async -> [String: Any]? {
+        guard let object = message as? [String: Any] else {
+            return Self.errorObject(id: nil, code: -32600, message: "Invalid Request")
+        }
+        guard let method = object["method"] as? String else { return nil }
+        guard let id = object["id"], !(id is NSNull) else { return nil }
+        let params = object["params"] as? [String: Any] ?? [:]
+        do {
+            let result = try await dispatch(method: method, params: params)
+            let response: [String: Any] = ["jsonrpc": "2.0", "id": id, "result": result]
+            return response
+        } catch let error as RPCError {
+            return Self.errorObject(id: id, code: error.code, message: error.message)
+        } catch {
+            return Self.errorObject(id: id, code: -32603, message: error.localizedDescription)
+        }
+    }
+
+    private func dispatch(method: String, params: [String: Any]) async throws -> [String: Any] {
+        switch method {
+        case "initialize":
+            let requested = params["protocolVersion"] as? String ?? ""
+            let version = Self.supportedVersions.contains(requested) ? requested : Self.supportedVersions[0]
+            let result: [String: Any] = [
+                "protocolVersion": version,
+                "capabilities": ["tools": ["listChanged": false]],
+                "serverInfo": ["name": "master-mcp", "title": "Mac Calendar & Reminders", "version": Self.serverVersion],
+                "instructions": Self.instructions,
+            ]
+            return result
+
+        case "ping":
+            return [:]
+
+        case "tools/list":
+            return ["tools": tools.definitions]
+
+        case "tools/call":
+            guard let name = params["name"] as? String, tools.has(name) else {
+                throw RPCError(code: -32602, message: "Unknown tool: \(params["name"] as? String ?? "(none)")")
+            }
+            let args = Args(params["arguments"] as? [String: Any] ?? [:])
+            let started = Date()
+            do {
+                let output = try await tools.call(name, args)
+                log("tool \(name) ok in \(Int(Date().timeIntervalSince(started) * 1000))ms")
+                let content: [[String: Any]] = [["type": "text", "text": jsonString(output)]]
+                let result: [String: Any] = ["content": content, "structuredContent": output, "isError": false]
+                return result
+            } catch {
+                let text = (error as? ToolError)?.description ?? error.localizedDescription
+                log("tool \(name) failed: \(text)")
+                let content: [[String: Any]] = [["type": "text", "text": "Error: \(text)"]]
+                let result: [String: Any] = ["content": content, "isError": true]
+                return result
+            }
+
+        default:
+            throw RPCError(code: -32601, message: "Method not found: \(method)")
+        }
+    }
+
+    private static func errorObject(id: Any?, code: Int, message: String) -> [String: Any] {
+        let error: [String: Any] = ["code": code, "message": message]
+        let response: [String: Any] = ["jsonrpc": "2.0", "id": id ?? NSNull(), "error": error]
+        return response
+    }
+
+    private static let instructions = """
+    Reads and writes the Calendar and Reminders data on the owner's Mac (every account synced there: iCloud, Google, Exchange...). \
+    Call get_current_time first when the user uses relative dates. Times without an offset are in the Mac's time zone. \
+    Use list_calendars / list_reminder_lists to find ids; names also work when they are unique. \
+    Confirm with the user before deleting anything or changing a whole recurring series (span 'future').
+    """
+}
