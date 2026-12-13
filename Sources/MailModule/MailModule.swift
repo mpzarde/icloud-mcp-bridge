@@ -82,7 +82,7 @@ public final class MailModule: BridgeModule, @unchecked Sendable {
         do {
             let detail = try await store.client.testSignIn()
             health = ModuleHealth(state: .ok, summary: "Signed in as \(s.address)", iCloudConnected: s.imapHost.hasSuffix("mail.me.com") ? true : nil,
-                                  details: [detail, "IMAP \(s.imapHost):\(s.imapPort) · SMTP \(s.smtpHost):\(s.smtpPort)"])
+                                  details: [detail] + (s.loginName != s.address ? ["Signs in as \(s.loginName)"] : []) + ["IMAP \(s.imapHost):\(s.imapPort) · SMTP \(s.smtpHost):\(s.smtpPort)"])
         } catch {
             let text = "\(error)"
             let authFailed = text.contains("sign-in failed")

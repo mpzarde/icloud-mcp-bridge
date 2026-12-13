@@ -178,7 +178,8 @@ struct MailAccountView: View {
                         .frame(maxWidth: 260)
                 }
             }
-            DisclosureGroup("How to get an app-specific password", isExpanded: $showHelp) {
+            ExpandLink(title: "How to get an app-specific password", isExpanded: $showHelp)
+            if showHelp {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("iCloud Mail needs an app-specific password; your Apple Account password won't work.")
                     Text("1. Open your Apple Account (button below) and sign in.")
@@ -194,8 +195,14 @@ struct MailAccountView: View {
                 }
                 .padding(.top, 4)
             }
-            DisclosureGroup("Servers", isExpanded: $showServers) {
+            ExpandLink(title: "Sign-in name and servers", isExpanded: $showServers)
+            if showServers {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Sign in as:")
+                        TextField("Same as the address", text: $mail.username).frame(width: 200)
+                            .help("Only if the server wants a different sign-in name than your address, e.g. your Apple Account or @icloud.com address when you send from a custom domain.")
+                    }
                     GridRow {
                         Text("IMAP:")
                         TextField("imap.mail.me.com", text: $mail.imapHost).frame(width: 200)
@@ -223,6 +230,28 @@ struct MailAccountView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .font(.callout)
+        .textFieldStyle(.roundedBorder)
         .onAppear { mail = model.settings.mail }
+    }
+}
+
+/// A disclosure row that looks and works like a link (DisclosureGroup labels
+/// don't respond to clicks inside a List row).
+struct ExpandLink: View {
+    let title: String
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                Text(title)
+            }
+        }
+        .buttonStyle(.link)
     }
 }

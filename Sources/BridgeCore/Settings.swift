@@ -42,6 +42,9 @@ public struct MailSettings: Codable, Equatable, Sendable {
     public var address = ""
     /// Display name for From; empty means just the address.
     public var name = ""
+    /// Sign-in name when it differs from the address (e.g. the Apple Account
+    /// or @icloud.com address when sending from a custom domain).
+    public var username = ""
     public var imapHost = "imap.mail.me.com"
     public var imapPort = 993
     public var smtpHost = "smtp.mail.me.com"
@@ -53,6 +56,9 @@ public struct MailSettings: Codable, Equatable, Sendable {
 
     public var isConfigured: Bool { !address.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// What to sign in to IMAP and SMTP with.
+    public var loginName: String { nonEmpty(username)?.trimmingCharacters(in: .whitespaces) ?? address.trimmingCharacters(in: .whitespaces) }
+
     /// Where iCloud app-specific passwords are made (Sign-In and Security).
     public static let appSpecificPasswordURL = "https://account.apple.com/account/manage/section/security"
 
@@ -61,6 +67,7 @@ public struct MailSettings: Codable, Equatable, Sendable {
         let d = MailSettings()
         address = try c.decodeIfPresent(String.self, forKey: .address) ?? d.address
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? d.name
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? d.username
         imapHost = try c.decodeIfPresent(String.self, forKey: .imapHost) ?? d.imapHost
         imapPort = try c.decodeIfPresent(Int.self, forKey: .imapPort) ?? d.imapPort
         smtpHost = try c.decodeIfPresent(String.self, forKey: .smtpHost) ?? d.smtpHost

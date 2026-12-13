@@ -27,7 +27,7 @@ actor MailClient {
         let settings: MailSettings
         let password: String
         var fingerprint: String {
-            "\(settings.address)|\(settings.imapHost):\(settings.imapPort)|\(password.hashValue)"
+            "\(settings.loginName)|\(settings.imapHost):\(settings.imapPort)|\(password.hashValue)"
         }
     }
 
@@ -92,7 +92,7 @@ actor MailClient {
         let server = IMAPServer(host: account.settings.imapHost, port: account.settings.imapPort)
         try await server.connect()
         do {
-            try await server.login(username: account.settings.address, password: account.password)
+            try await server.login(username: account.settings.loginName, password: account.password)
         } catch {
             try? await server.disconnect()
             throw error
@@ -133,7 +133,7 @@ actor MailClient {
         let smtp = SMTPServer(host: account.settings.smtpHost, port: account.settings.smtpPort)
         do {
             try await smtp.connect()
-            try await smtp.login(username: account.settings.address, password: account.password)
+            try await smtp.login(username: account.settings.loginName, password: account.password)
             _ = try await smtp.sendEmail(email)
             try? await smtp.disconnect()
         } catch {
@@ -149,7 +149,7 @@ actor MailClient {
         let text = "\(error)"
         let lower = text.lowercased()
         if lower.contains("auth") || lower.contains("login") || lower.contains("credentials") || lower.contains("535") {
-            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the address and the app-specific password in \(BridgeInfo.name) > Services > Mail. Server said: \(text)")
+            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the app-specific password in \(BridgeInfo.name) > Services > Mail. With a custom-domain address, set Sign in as (under Sign-in name and servers) to your Apple Account or @icloud.com address. Server said: \(text)")
         }
         return ToolError("Mail (\(smtp ? "SMTP" : "IMAP")) failed: \(text)")
     }
