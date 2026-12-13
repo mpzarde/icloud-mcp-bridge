@@ -6,12 +6,19 @@
 #   make smoke        MCP smoke test against the running agent (URL=... to pick another)
 #   make open         generate and open the project in Xcode
 #   make identities   list signing certificates for CODESIGN_IDENTITY
+#   make signing-keychain P12=cert.p12   one-time: a keychain that signs over SSH (see below)
 #   make uninstall    unregister the service and delete the installed app (keeps settings)
 #   make clean
 #
 # Signing: CODESIGN_IDENTITY from the environment or .env (see .env.example), e.g.
 # "Apple Development: Name (XXXXXXXXXX)". A real certificate keeps the macOS
 # permissions across rebuilds; without one the app is signed ad-hoc.
+#
+# Over SSH the login keychain is locked and can't prompt, so codesign fails with
+# errSecInternalComponent. `make signing-keychain P12=...` imports the certificate
+# and its key into a separate keychain whose password goes in .env
+# (SIGNING_KEYCHAIN_PASSWORD); every build unlocks it and signs from it. Without
+# it, a build in a terminal asks once for the login keychain's password.
 
 -include .env
 
@@ -32,13 +39,19 @@ SIGN_ID     := $(or $(subst ",,$(CODESIGN_IDENTITY)),-)
 # with a certificate; it's the certificate's OU. Override with DEVELOPMENT_TEAM.
 TEAM_ID      = $(or $(subst ",,$(DEVELOPMENT_TEAM)),$(if $(filter -,$(SIGN_ID)),,$(shell security find-certificate -c '$(SIGN_ID)' -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU *= *\([A-Z0-9]*\).*/\1/p')))
 
+# The separate signing keychain, used when it exists and .env has its password.
+SIGNING_KEYCHAIN ?= $(HOME)/Library/Keychains/bridge-signing.keychain-db
+KC_PASSWORD  := $(subst ",,$(SIGNING_KEYCHAIN_PASSWORD))
+USE_KC       := $(if $(KC_PASSWORD),$(shell test -f '$(SIGNING_KEYCHAIN)' && echo yes))
+KC_FLAGS      = $(if $(filter -,$(SIGN_ID)),,$(if $(USE_KC),OTHER_CODE_SIGN_FLAGS='--keychain "$(SIGNING_KEYCHAIN)"'))
+
 XCODEBUILD   = xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -destination 'generic/platform=macOS' -quiet \
-               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='$(SIGN_ID)' DEVELOPMENT_TEAM='$(TEAM_ID)' MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUILD_NUM)
+               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='$(SIGN_ID)' DEVELOPMENT_TEAM='$(TEAM_ID)' $(KC_FLAGS) MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUILD_NUM)
 
 # Wait (up to 10 s) for launchd to unload the agent.
 WAIT_UNLOADED := for i in $$(seq 1 20); do launchctl print $(GUI)/$(AGENT_LABEL) >/dev/null 2>&1 || break; sleep 0.5; done
 
-.PHONY: all build generate install dev smoke open identities uninstall clean
+.PHONY: all build generate install dev smoke open identities signing-keychain unlock uninstall clean
 
 all: build
 
@@ -48,7 +61,23 @@ $(PROJECT): project.yml
 generate:
 	xcodegen generate --quiet
 
-build: $(PROJECT)
+# Makes the signing key usable in this session: unlocks the signing keychain, or
+# if there isn't one and the login keychain is locked (SSH), asks to unlock that.
+unlock:
+	@if [ "$(SIGN_ID)" = "-" ]; then exit 0; fi; \
+	if [ -n "$(USE_KC)" ]; then \
+	  security unlock-keychain -p '$(KC_PASSWORD)' '$(SIGNING_KEYCHAIN)'; \
+	elif ! security show-keychain-info login.keychain-db >/dev/null 2>&1; then \
+	  if [ -t 0 ]; then \
+	    echo "==> The login keychain is locked in this session (SSH?). Unlock it to sign:"; \
+	    security unlock-keychain login.keychain-db; \
+	  else \
+	    echo "error: the login keychain is locked and there's no terminal to unlock it." >&2; \
+	    echo "       Set up a signing keychain once: make signing-keychain P12=cert.p12" >&2; exit 1; \
+	  fi; \
+	fi
+
+build: $(PROJECT) unlock
 	@if [ "$(SIGN_ID)" = "-" ]; then echo "==> Signing ad-hoc (macOS may ask for permissions again; see make identities)"; \
 	 else echo "==> Signing with: $(SIGN_ID)"; fi
 	@echo "==> Building $(VERSION) ($(BUILD_NUM))"
@@ -104,6 +133,32 @@ open: generate
 
 identities:
 	@security find-identity -v -p codesigning
+
+# One-time setup for signing over SSH. P12 is the certificate with its private key,
+# exported from Keychain Access (My Certificates > right-click > Export). Creates
+# the keychain (password generated and saved to .env unless already set), imports
+# the identity, lets codesign use the key without a prompt, and adds the keychain
+# to the search list so Xcode sees the certificate.
+P12 ?=
+signing-keychain:
+	@test -n "$(P12)" && test -f "$(P12)" || { echo "usage: make signing-keychain P12=path/to/cert.p12 [P12_PASSWORD=...]" >&2; exit 2; }
+	@kc='$(SIGNING_KEYCHAIN)'; pw='$(KC_PASSWORD)'; \
+	if [ -f "$$kc" ] && [ -z "$$pw" ]; then echo "error: $$kc exists but .env has no SIGNING_KEYCHAIN_PASSWORD" >&2; exit 1; fi; \
+	if [ -z "$$pw" ]; then pw=$$(openssl rand -hex 24); fi; \
+	p12pw='$(P12_PASSWORD)'; \
+	if [ -z "$$p12pw" ]; then printf "Password of $(P12): "; stty -echo </dev/tty; read -r p12pw </dev/tty; stty echo </dev/tty; echo; fi; \
+	if [ ! -f "$$kc" ]; then security create-keychain -p "$$pw" "$$kc" || exit 1; fi; \
+	security set-keychain-settings "$$kc" && \
+	security unlock-keychain -p "$$pw" "$$kc" && \
+	security import "$(P12)" -k "$$kc" -P "$$p12pw" -T /usr/bin/codesign -T /usr/bin/security && \
+	security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$$pw" "$$kc" >/dev/null || exit 1; \
+	list=$$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$$//'); \
+	if ! printf '%s\n' "$$list" | grep -qxF "$$kc"; then \
+	  nl=$$(printf '\n_'); IFS=$${nl%_}; security list-keychains -d user -s $$list "$$kc"; unset IFS; \
+	fi; \
+	if [ -z '$(KC_PASSWORD)' ]; then printf 'SIGNING_KEYCHAIN_PASSWORD="%s"\n' "$$pw" >> .env; echo "    keychain password saved to .env"; fi; \
+	echo "==> Signing keychain ready: $$kc"; \
+	security find-identity -v -p codesigning "$$kc"
 
 uninstall:
 	@if [ -x "$(INSTALLED)/Contents/MacOS/$(APP_BIN)" ]; then "$(INSTALLED)/Contents/MacOS/$(APP_BIN)" --unregister || true; fi

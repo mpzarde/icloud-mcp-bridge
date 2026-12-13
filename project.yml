@@ -101,7 +101,10 @@ targets:
         PRODUCT_NAME: bridge-agent
         PRODUCT_BUNDLE_IDENTIFIER: local.icloudmcpbridge.agent
         # Signing identifier = launchd label, so macOS attributes access to the app.
-        OTHER_CODE_SIGN_FLAGS: --identifier local.icloudmcpbridge.agent
+        # codesign takes it from the Info.plist embedded in the binary (this leaves
+        # OTHER_CODE_SIGN_FLAGS free for the Makefile's --keychain).
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
         SKIP_INSTALL: YES
         SWIFT_INSTALL_OBJC_HEADER: NO   # Swift-only; skips the -Swift.h copy phase
     dependencies:

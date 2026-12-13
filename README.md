@@ -132,8 +132,19 @@ macOS ties the Calendars, Reminders and Photos grants to the app's signature. Si
    ```
    `make identities` lists your certificates. Without the setting, the build signs ad-hoc. `make CODESIGN_IDENTITY=-` forces an ad-hoc build.
 
-   If signing fails with `errSecInternalComponent`, codesign couldn't use the private key without asking (for example over SSH, or from a tool that can't show the keychain prompt). Run `make` in a Terminal window on the Mac and click **Always Allow** at the keychain prompt.
 4. **Rebuild** with `make install` and grant the permissions once more. `codesign -dvv "/Applications/iCloud MCP Bridge.app"` should show your team as `TeamIdentifier`.
+
+#### Building over SSH
+
+Over SSH (and from agents or terminal multiplexers started from it), macOS gives the session its own security session: the login keychain is locked there and can't show a prompt, so codesign fails with `errSecInternalComponent`. Two ways around it:
+
+* **Unlock it for the session:** in a terminal, `make install` notices the locked keychain and runs `security unlock-keychain`, which asks for your login password. Needed again in each SSH session, and not possible without a terminal.
+* **A separate signing keychain (recommended for a headless Mac):** a keychain that holds only the signing certificate, with its own password in `.env`. Every build unlocks it and signs from it, with no prompt, so `make install` works over SSH and from tools.
+  1. Export the certificate with its private key as a `.p12`: on the Mac, Keychain Access > **My Certificates** > right-click the Apple Development certificate > **Export**, and choose a password for the file.
+  2. `make signing-keychain P12=/path/to/cert.p12`. It asks for the file's password (or pass `P12_PASSWORD=...`), creates `~/Library/Keychains/bridge-signing.keychain-db` with a generated password saved to `.env` as `SIGNING_KEYCHAIN_PASSWORD`, imports the identity, lets codesign use the key without a prompt, and adds the keychain to the search list.
+  3. Delete the `.p12`. From then on, `make install` signs from the new keychain.
+
+  Anyone who can read `.env` on that Mac can sign code with the certificate. For an Apple Development certificate that's a small risk; `.env` is gitignored. Use `SIGNING_KEYCHAIN=...` to put the keychain somewhere else.
 
 ### Upgrading from master-mcp
 
