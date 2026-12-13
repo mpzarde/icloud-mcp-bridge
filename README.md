@@ -83,7 +83,7 @@ Planned: Vision features for Photos (text recognition, image classification, "mo
 ## Requirements
 
 * macOS 14 or later, and Xcode (Swift 6 toolchain). The Command Line Tools alone aren't enough: they lack the SwiftUI macro plugins, so the app fails to build (the agent still builds). After installing Xcode, select it with `sudo xcode-select -s /Applications/Xcode.app`.
-* A signing certificate, so permissions survive rebuilds. The build script reads `CODESIGN_IDENTITY` from `.env`; see `.env.example`.
+* A signing certificate, so permissions survive rebuilds. A free Apple Development certificate works; see [Signing](#signing).
 * `cloudflared` and a domain on Cloudflare, for remote access.
 
 ## Install
@@ -98,7 +98,27 @@ This builds, signs, copies the app to `/Applications` and opens it. Then, in the
 2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
 3. **Tunnel:** follow the checklist (see below), then copy the connector URL.
 
-Re-running `build-app.sh --install` after changes replaces the app. macOS drops an `SMAppService` registration when its app is deleted, so the script registers the service again and starts the new build.
+Re-running `build-app.sh --install` after changes replaces the app. The registration of the service pins the old binary's signature, so the script unregisters the service, waits for launchd to unload it, swaps the app, then registers it again from the new app and starts it. It prints a warning if the service doesn't come up; `launchctl print gui/$(id -u)/local.icloudmcpbridge.agent` then shows why (`OS_REASON_CODESIGNING` with `needs LWCR update` means a stale registration: run the app with `--unregister`, wait a moment, then `--register`).
+
+### Signing
+
+macOS ties the Calendars, Reminders and Photos grants to the app's signature. Signed ad-hoc (the fallback when no certificate is set), the signature changes with every build, so each rebuild resets those permissions. Signed with a certificate, the grants survive rebuilds.
+
+1. **Get a certificate on this Mac.** The certificate and its private key live in the keychain of the Mac that created them, so a new Mac needs its own (a team can have several). Either:
+   * in Xcode: **Settings > Accounts**, add your Apple ID, select the team, **Manage Certificates… > + > Apple Development**; or
+   * from the command line, with your Apple ID signed in to Xcode, have Xcode create one by building with automatic signing:
+     ```bash
+     xcodebuild -scheme iCloudBridge -destination 'platform=macOS' -derivedDataPath /tmp/bridge-dd \
+       -allowProvisioningUpdates CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=<TEAM ID> build
+     ```
+   * or export it from the old Mac's Keychain Access (My Certificates, with its private key) as a `.p12` and import it here.
+2. **Check it:** `security find-identity -v -p codesigning` lists it as `"Apple Development: Your Name (XXXXXXXXXX)"`. The ID in parentheses is your personal ID, not the team ID; `security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject` shows the team as `OU=`.
+3. **Tell the build script:** put the name in `.env` (gitignored; see `.env.example`):
+   ```bash
+   CODESIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)"
+   ```
+   Without it, the script offers your certificates when run in a terminal (and can save the choice), or signs ad-hoc.
+4. **Rebuild** with `./scripts/build-app.sh --install` and grant the permissions once more. `codesign -dvv "/Applications/iCloud MCP Bridge.app"` should show your team as `TeamIdentifier`.
 
 ### Upgrading from master-mcp
 
