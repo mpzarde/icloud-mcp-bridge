@@ -30,7 +30,7 @@ public struct ModuleHealth: Codable, Equatable, Sendable {
     public enum State: String, Codable, Sendable { case ok, warning, error }
 
     public var state: State
-    /// One line, e.g. "Full access · iCloud connected (8 calendars)".
+    /// One line, e.g. "Full access · 9 calendars in 5 accounts · iCloud connected".
     public var summary: String
     /// The macOS permission state, e.g. "full access", "denied", "not determined".
     public var permission: String?

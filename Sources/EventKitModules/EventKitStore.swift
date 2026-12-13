@@ -51,7 +51,9 @@ public actor EventKitStore {
             return ModuleHealth(state: .warning, summary: "Full access · no iCloud account", permission: permission,
                                 iCloudConnected: false, details: details)
         }
-        return ModuleHealth(state: .ok, summary: "Full access · iCloud connected (\(iCloud.count) \(noun))",
+        // Count everything the Mac syncs (Google, Exchange, subscriptions…), not just iCloud.
+        let accounts = byAccount.count == 1 ? "1 account" : "\(byAccount.count) accounts"
+        return ModuleHealth(state: .ok, summary: "Full access · \(calendars.count) \(noun) in \(accounts) · iCloud connected",
                             permission: permission, iCloudConnected: true, details: details)
     }
 
