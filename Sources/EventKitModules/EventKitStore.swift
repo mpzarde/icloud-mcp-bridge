@@ -43,9 +43,10 @@ public actor EventKitStore {
         store.refreshSourcesIfNecessary()
         let calendars = store.calendars(for: entity)
         var byAccount: [String: Int] = [:]
-        for calendar in calendars { byAccount[calendar.source?.title ?? "Other", default: 0] += 1 }
+        for calendar in calendars { byAccount[Self.accountName(calendar), default: 0] += 1 }
         let iCloud = calendars.filter { Self.isICloud($0.source) }
-        var details = byAccount.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value) \(noun)" }
+        let singular = entity == .event ? "calendar" : "list"
+        var details = byAccount.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value) \($0.value == 1 ? singular : noun)" }
         if iCloud.isEmpty {
             details.insert("No iCloud account found. Check System Settings > Apple Account > iCloud, and that \(what) sync is on.", at: 0)
             return ModuleHealth(state: .warning, summary: "Full access · no iCloud account", permission: permission,
@@ -55,6 +56,14 @@ public actor EventKitStore {
         let accounts = byAccount.count == 1 ? "1 account" : "\(byAccount.count) accounts"
         return ModuleHealth(state: .ok, summary: "Full access · \(calendars.count) \(noun) in \(accounts) · iCloud connected",
                             permission: permission, iCloudConnected: true, details: details)
+    }
+
+    /// The account a calendar belongs to, as people know it. macOS calls the
+    /// source of the Contacts birthdays calendar "Other".
+    static func accountName(_ calendar: EKCalendar) -> String {
+        if calendar.type == .birthday { return "Contacts (birthdays)" }
+        if let title = calendar.source?.title, !title.isEmpty { return title }
+        return calendar.type == .local ? "On My Mac" : "Other"
     }
 
     private static func isICloud(_ source: EKSource?) -> Bool {
@@ -100,7 +109,7 @@ public actor EventKitStore {
             "id": calendar.calendarIdentifier,
             "title": calendar.title,
             "color": hexColor(calendar.cgColor),
-            "account": calendar.source?.title ?? "",
+            "account": accountName(calendar),
             "type": typeName(calendar.type),
             "writable": calendar.allowsContentModifications,
             "is_default": calendar.calendarIdentifier == defaultID,
