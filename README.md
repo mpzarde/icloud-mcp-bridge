@@ -32,7 +32,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | System (always on) | `get_current_time`, `bridge_status` | — | — |
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
-| iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`), PDFKit, ImageIO | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
+| iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`) | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
 | Photos (**off by default**) | `photos_search`, `photos_get`, `photos_contact_sheet`, `photos_albums`, `photos_stats`, `photos_create_album`, `photos_add_to_album`, `photos_set_favorite`, `photos_export` | PhotoKit, CoreLocation (geocoding), ImageIO | Photos permission and library size; shared albums count as the iCloud signal, since no public API reports whether iCloud Photos is on |
 
 ### Photos
@@ -48,14 +48,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 * **iCloud Drive must be on for this Mac.** macOS creates `~/Library/Mobile Documents` the first time iCloud Drive is turned on, so until then the module reports "iCloud Drive isn't set up on this Mac". Turn on System Settings > [your name] > iCloud > iCloud Drive > **Sync this Mac**, wait for iCloud Drive to appear in Finder, then restart the service. The module's **Open iCloud Settings…** button goes straight to that pane.
 * **Scope:** only `~/Library/Mobile Documents/com~apple~CloudDocs`, the folder Finder calls iCloud Drive. Paths are relative to it, such as `Documents/Notes.txt`. `..`, symlinks and absolute paths that lead outside it are refused.
 * **Cloud-only files:** listings show each item as `local`, `cloud-only` or `downloading`. `drive_read` downloads a cloud-only file first, using a coordinated read with a 2-minute timeout. `drive_download` fetches ahead of time, and `drive_evict` removes the local copy.
-* **Reading:** what `drive_read` returns depends on the file:
-  * text: as text
-  * PDFs: extracted text (PDFKit)
-  * RTF, DOCX, DOC and ODT: plain text
-  * images, including HEIC: a JPEG Claude can see, at most 1568 px
-  * anything else: base64, with `as: "base64"`
-
-  Long content is returned in pages, using `offset` and `next_offset`.
+* **Reading:** `drive_read` passes the file through unchanged, as an MCP embedded resource with its MIME type and an `icloud-drive:///` URI: text files as `text`, everything else (PDFs, spreadsheets, images, …) as a base64 `blob`. The bridge doesn't interpret files; the client decides what to do with them. Files over the read limit (50 MB unless changed in **Modules > iCloud Drive**) are refused with their size. The file travels inside the tool response, so the practical ceiling is what the MCP client accepts.
 * **Search:** `drive_search` uses Spotlight, the same index Finder uses. It covers cloud-only files and can search inside documents (`content`).
 * **Spotlight is required.** The health check samples up to 8 existing iCloud Drive items, all unchanged for at least 15 minutes, and confirms Spotlight returns them. If it returns none, the module is **blocked**: its tools are withheld from Claude, and the app and `bridge_status` say why and how to fix it. Your on/off setting is kept. The agent checks again every minute and unblocks the module once Spotlight finds the files. The causes it covers:
   * **Indexing turned off** for the volume, as `mdutil -s` reports it. Fix: `sudo mdutil -i on /`

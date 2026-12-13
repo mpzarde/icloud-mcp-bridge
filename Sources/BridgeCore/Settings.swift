@@ -47,6 +47,10 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
     /// Per-module overrides, keyed by module id. A missing entry means the module's defaults.
     public var modules: [String: ModuleSettings] = [:]
     public var tunnel = TunnelSettings()
+    /// The largest file drive_read returns, in MB. The bytes go inside the MCP
+    /// response (base64 adds a third), so the real ceiling is what the client accepts.
+    public var driveReadLimitMB = BridgeSettings.defaultDriveReadLimitMB
+    public static let defaultDriveReadLimitMB = 50
 
     public init() {}
 
@@ -59,6 +63,7 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
         publicURL = try c.decodeIfPresent(String.self, forKey: .publicURL) ?? defaults.publicURL
         modules = try c.decodeIfPresent([String: ModuleSettings].self, forKey: .modules) ?? [:]
         tunnel = try c.decodeIfPresent(TunnelSettings.self, forKey: .tunnel) ?? TunnelSettings()
+        driveReadLimitMB = max(1, try c.decodeIfPresent(Int.self, forKey: .driveReadLimitMB) ?? defaults.driveReadLimitMB)
     }
 
     public static func load(from url: URL = Paths.settingsFile) -> BridgeSettings {

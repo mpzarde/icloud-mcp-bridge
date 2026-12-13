@@ -210,4 +210,9 @@ public enum MCPContent {
     public static func image(base64: String, mimeType: String) -> [String: Any] {
         ["type": "image", "data": base64, "mimeType": mimeType]
     }
+
+    /// An embedded resource: `contents` holds uri, mimeType and either text or blob (base64).
+    public static func resource(_ contents: [String: Any]) -> [String: Any] {
+        ["type": "resource", "resource": contents]
+    }
 }

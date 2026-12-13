@@ -19,8 +19,10 @@ public final class DriveModule: BridgeModule, @unchecked Sendable {
     public var root: URL { store.root }
 
     /// `root` is for development and tests; normally it's the real iCloud Drive folder.
-    public init(root: URL? = nil) {
-        store = DriveStore(root: root ?? DriveStore.defaultRoot)
+    /// `readLimitBytes` is asked on each drive_read, so a settings change applies at once.
+    public init(root: URL? = nil,
+                readLimitBytes: @escaping @Sendable () -> Int = { BridgeSettings.defaultDriveReadLimitMB * 1_000_000 }) {
+        store = DriveStore(root: root ?? DriveStore.defaultRoot, readLimit: readLimitBytes)
     }
 
     public func call(_ tool: String, _ args: Args) async throws -> [String: Any] {
@@ -90,15 +92,10 @@ public final class DriveModule: BridgeModule, @unchecked Sendable {
       },
       {
         "name": "drive_read",
-        "description": "Read a file from iCloud Drive, downloading it first if it's only in the cloud. With as='auto' (default): text files come back as text, PDFs and Word/RTF documents as extracted text, images as an image (resized JPEG). Other files need as='base64'. Long content is cut at max_bytes; continue with offset = next_offset.",
+        "description": "Read a file from iCloud Drive, downloading it first if it's only in the cloud. The file comes back unchanged as an embedded resource with its MIME type: text files as text, everything else as base64. Files over the size limit set in iCloud MCP Bridge (50 MB unless changed) are refused, with their size.",
         "inputSchema": {
           "type": "object",
-          "properties": {
-            "path": {"type": "string"},
-            "as": {"type": "string", "enum": ["auto", "text", "base64"], "description": "Default 'auto'."},
-            "offset": {"type": "integer", "description": "Bytes (text, base64) or characters (extracted text) to skip. Default 0."},
-            "max_bytes": {"type": "integer", "description": "Max bytes or characters to return (default 200000, max 3000000)."}
-          },
+          "properties": {"path": {"type": "string"}},
           "required": ["path"]
         },
         "annotations": {"title": "Read iCloud Drive file", "readOnlyHint": true, "openWorldHint": false}

@@ -229,6 +229,13 @@ final class BridgeModel: ObservableObject {
         saveSettings(restart: false)
     }
 
+    func setDriveReadLimit(megabytes: Int) {
+        let value = max(1, megabytes)
+        guard value != settings.driveReadLimitMB else { return }
+        settings.driveReadLimitMB = value
+        saveSettings(restart: false)
+    }
+
     func authorize(_ module: ModuleStatus) {
         authorizing.insert(module.id)
         Task {

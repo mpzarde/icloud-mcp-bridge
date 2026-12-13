@@ -86,12 +86,19 @@ do {
 
 let eventKit = EventKitStore()
 let system = SystemModule()
-let drive = DriveModule(root: ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_DRIVE_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
-
-/// Lets other modules (photos_export) write into iCloud Drive only when the
-/// iCloud Drive service is on, allows changes and isn't blocked.
+/// Lets modules reach the registry (and so the current settings) once it exists.
 final class RegistryRef: @unchecked Sendable { weak var registry: ModuleRegistry? }
 let registryRef = RegistryRef()
+
+let drive = DriveModule(
+    root: ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_DRIVE_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) },
+    readLimitBytes: { [registryRef] in
+        (registryRef.registry?.currentSettings.driveReadLimitMB ?? BridgeSettings.defaultDriveReadLimitMB) * 1_000_000
+    }
+)
+
+/// photos_export writes into iCloud Drive only when the iCloud Drive service is
+/// on, allows changes and isn't blocked.
 let photos = PhotosModule(driveRoot: drive.root) { [registryRef, drive] in
     guard let registry = registryRef.registry else { return "the bridge isn't ready" }
     let s = registry.settings(for: drive)

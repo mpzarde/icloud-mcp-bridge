@@ -2,8 +2,6 @@ import AppKit
 import BridgeCore
 import CoreServices
 import Foundation
-import ImageIO
-import PDFKit
 import UniformTypeIdentifiers
 
 /// File operations confined to one root folder (the iCloud Drive folder).
@@ -13,12 +11,15 @@ final class DriveStore: @unchecked Sendable {
     }
 
     let root: URL
+    /// The largest file read() returns, in bytes (a setting, so asked each time).
+    private let readLimit: @Sendable () -> Int
     private let fm = FileManager.default
     private let probe = AccessProbe()
     private let spotlightCheck = SpotlightCheck()
 
-    init(root: URL) {
+    init(root: URL, readLimit: @escaping @Sendable () -> Int) {
         self.root = root.standardizedFileURL
+        self.readLimit = readLimit
     }
 
     private var resolvedRoot: URL { root.resolvingSymlinksInPath() }
@@ -252,47 +253,30 @@ final class DriveStore: @unchecked Sendable {
                 ? "'\(relative(url))' is a package (e.g. a Pages, Numbers or Keynote document), which can't be read as a file."
                 : "'\(relative(url))' is a folder. Use drive_list.")
         }
-        let mode = (args.string("as") ?? "auto").lowercased()
-        guard ["auto", "text", "base64"].contains(mode) else { throw ToolError("'as' must be auto, text or base64") }
-        let offset = max(args.int("offset") ?? 0, 0)
-        let maxBytes = min(max(args.int("max_bytes") ?? 200_000, 1), 3_000_000)
+        let limit = readLimit()
+        let size = v?.fileSize ?? 0
+        if size > limit { throw tooLarge(url, size: size, limit: limit) }
 
         try await ensureLocal(url, timeout: 120)
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch { throw Self.friendly(error, path: relative(url)) }
+        guard data.count <= limit else { throw tooLarge(url, size: data.count, limit: limit) }
+
         let type = v?.contentType ?? UTType(filenameExtension: url.pathExtension)
-        var result: [String: Any] = ["path": relative(url), "size": v?.fileSize ?? 0]
-        if let mime = type?.preferredMIMEType { result["content_type"] = mime }
-
-        if mode == "base64" {
-            let (data, total) = try readBytes(url, offset: offset, count: maxBytes)
-            result["encoding"] = "base64"
-            result["data"] = data.base64EncodedString()
-            return paged(result, offset: offset, returned: data.count, total: total)
+        let mime = type?.preferredMIMEType ?? "application/octet-stream"
+        var resource: [String: Any] = ["uri": resourceURI(url), "mimeType": mime]
+        // Text goes as text and everything else as base64, as MCP resources expect. The bytes are not changed.
+        if type?.conforms(to: .text) ?? true, let text = Self.decodeText(data) {
+            resource["text"] = text
+        } else {
+            resource["blob"] = data.base64EncodedString()
         }
-
-        if mode == "auto", let type {
-            if type.conforms(to: .pdf) {
-                guard let document = PDFDocument(url: url) else { throw ToolError("Couldn't open the PDF.") }
-                result["format"] = "pdf-text"
-                result["pages"] = document.pageCount
-                return textSlice(document.string ?? "", into: result, offset: offset, max: maxBytes)
-            }
-            if [UTType.rtf, .rtfd, .flatRTFD].contains(where: type.conforms(to:)) || ["docx", "doc", "odt"].contains(url.pathExtension.lowercased()) {
-                let text = try NSAttributedString(url: url, options: [:], documentAttributes: nil).string
-                result["format"] = "document-text"
-                return textSlice(text, into: result, offset: offset, max: maxBytes)
-            }
-            if type.conforms(to: .image) {
-                return try image(url, into: result)
-            }
-        }
-
-        let (data, total) = try readBytes(url, offset: offset, count: maxBytes)
-        guard let text = Self.decodeText(data) else {
-            throw ToolError("'\(relative(url))' isn't text (\(type?.localizedDescription ?? "unknown type")). Use as: 'base64' to get the raw bytes.")
-        }
-        result["format"] = "text"
-        result["text"] = text
-        return paged(result, offset: offset, returned: data.count, total: total)
+        return [
+            "path": relative(url),
+            "size": data.count,
+            "content_type": mime,
+            MCPContent.key: [MCPContent.resource(resource)],
+        ]
     }
 
     func download(_ args: Args) async throws -> [String: Any] {
@@ -482,68 +466,24 @@ final class DriveStore: @unchecked Sendable {
         if let error = coordinationError ?? bodyError { throw Self.friendly(error, path: relative(url)) }
     }
 
-    private func readBytes(_ url: URL, offset: Int, count: Int) throws -> (Data, Int) {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        let total = Int(try handle.seekToEnd())
-        try handle.seek(toOffset: UInt64(min(offset, total)))
-        return (try handle.read(upToCount: count) ?? Data(), total)
+    private func tooLarge(_ url: URL, size: Int, limit: Int) -> ToolError {
+        ToolError("'\(relative(url))' is \(Self.megabytes(size)), over the \(Self.megabytes(limit)) limit for drive_read. The limit can be raised in iCloud MCP Bridge > Modules > iCloud Drive.")
     }
 
-    private func paged(_ base: [String: Any], offset: Int, returned: Int, total: Int) -> [String: Any] {
-        var result = base
-        let end = offset + returned
-        result["offset"] = offset
-        result["truncated"] = end < total
-        if end < total { result["next_offset"] = end }
-        return result
-    }
-
-    private func textSlice(_ text: String, into base: [String: Any], offset: Int, max: Int) -> [String: Any] {
-        var result = base
-        let characters = Array(text)
-        let start = min(offset, characters.count)
-        let end = min(start + max, characters.count)
-        result["text"] = String(characters[start..<end])
-        result["offset"] = start
-        result["total_characters"] = characters.count
-        result["truncated"] = end < characters.count
-        if end < characters.count { result["next_offset"] = end }
-        return result
-    }
-
-    /// UTF-8 text, tolerating a multi-byte character cut off at the end. nil for binary data.
+    /// The whole file as UTF-8 text, or nil if it's binary or not valid UTF-8.
     static func decodeText(_ data: Data) -> String? {
         if data.prefix(8192).contains(0) { return nil }
-        for trim in 0...3 where data.count >= trim {
-            if let text = String(data: data.dropLast(trim), encoding: .utf8) { return text }
-        }
-        return nil
+        return String(data: data, encoding: .utf8)
     }
 
-    /// Images go back as a JPEG no larger than 1568 px, which Claude can view (HEIC included).
-    private func image(_ url: URL, into base: [String: Any]) throws -> [String: Any] {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw ToolError("Couldn't open the image.") }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Images.maxPixels,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            throw ToolError("Couldn't decode the image.")
-        }
-        guard let jpeg = Images.jpeg(image) else { throw ToolError("Couldn't encode the image.") }
+    static func megabytes(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
 
-        var result = base
-        result["format"] = "image"
-        result["width"] = image.width
-        result["height"] = image.height
-        if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
-            result["original_width"] = properties[kCGImagePropertyPixelWidth]
-            result["original_height"] = properties[kCGImagePropertyPixelHeight]
-        }
-        result[MCPContent.key] = [MCPContent.image(base64: jpeg.base64EncodedString(), mimeType: "image/jpeg")]
-        return result
+    /// icloud-drive:///Documents/Expenses.xlsx
+    private func resourceURI(_ url: URL) -> String {
+        let path = relative(url).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? relative(url)
+        return "icloud-drive:///" + path
     }
 
     static func friendly(_ error: Error, path: String) -> Error {

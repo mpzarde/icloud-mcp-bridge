@@ -93,6 +93,10 @@ struct ModuleRow: View {
             }
             .padding(.leading, 44)
 
+            if module.id == "drive" {
+                DriveReadLimitRow().padding(.leading, 44)
+            }
+
             if expanded || (module.enabled && module.health.blocking) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let permission = module.health.permission {
@@ -107,5 +111,37 @@ struct ModuleRow: View {
                 .padding(.leading, 44)
             }
         }
+    }
+}
+
+/// The largest file drive_read returns. Saved when the field is submitted or loses focus.
+struct DriveReadLimitRow: View {
+    @EnvironmentObject var model: BridgeModel
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Largest file Claude can read:")
+            TextField("MB", text: $text)
+                .frame(width: 60)
+                .multilineTextAlignment(.trailing)
+                .focused($focused)
+                .onSubmit(save)
+                .onChange(of: focused) { _, isFocused in if !isFocused { save() } }
+            Text("MB")
+        }
+        .font(.callout)
+        .help("Files are sent to Claude whole, inside the tool response (base64 adds about a third). If Claude can't take a file this big, it gets an error instead.")
+        .onAppear { text = String(model.settings.driveReadLimitMB) }
+    }
+
+    private func save() {
+        guard let value = Int(text.trimmingCharacters(in: .whitespaces)), value > 0 else {
+            text = String(model.settings.driveReadLimitMB)
+            return
+        }
+        model.setDriveReadLimit(megabytes: value)
+        text = String(model.settings.driveReadLimitMB)
     }
 }
