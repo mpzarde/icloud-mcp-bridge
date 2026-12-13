@@ -47,8 +47,20 @@ public final class ControlAPI: @unchecked Sendable {
             return .encoded(activity.snapshot(limit: limit))
 
         case ("POST", ["reload"]):
+            let wasEnabled = Set(registry.modules.filter { registry.settings(for: $0).enabled }.map(\.id))
             let settings = reload()
             registry.update(settings)
+            // A service just switched on asks macOS for its permission now (the
+            // prompt waits for the user, so don't hold up this response).
+            let switchedOn = registry.modules.filter { registry.settings(for: $0).enabled && !wasEnabled.contains($0.id) }
+            let registry = self.registry
+            Task.detached {
+                for module in switchedOn {
+                    let health = await module.requestAccess()
+                    registry.record(health, for: module)
+                    log("\(module.id) turned on: \(health.summary)")
+                }
+            }
             await registry.refreshHealth()
             log("settings reloaded: \(registry.modules.map { "\($0.id)=\(registry.settings(for: $0).enabled ? "on" : "off")" }.joined(separator: " "))")
             return .encoded(await status())

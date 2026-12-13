@@ -523,17 +523,12 @@ final class DriveStore: @unchecked Sendable {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1568,
+            kCGImageSourceThumbnailMaxPixelSize: Images.maxPixels,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
             throw ToolError("Couldn't decode the image.")
         }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw ToolError("Couldn't encode the image.")
-        }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { throw ToolError("Couldn't encode the image.") }
+        guard let jpeg = Images.jpeg(image) else { throw ToolError("Couldn't encode the image.") }
 
         var result = base
         result["format"] = "image"
@@ -543,7 +538,7 @@ final class DriveStore: @unchecked Sendable {
             result["original_width"] = properties[kCGImagePropertyPixelWidth]
             result["original_height"] = properties[kCGImagePropertyPixelHeight]
         }
-        result[MCPContent.key] = [MCPContent.image(base64: (output as Data).base64EncodedString(), mimeType: "image/jpeg")]
+        result[MCPContent.key] = [MCPContent.image(base64: jpeg.base64EncodedString(), mimeType: "image/jpeg")]
         return result
     }
 
@@ -560,18 +555,6 @@ final class DriveStore: @unchecked Sendable {
     }
 }
 
-/// Resumes a continuation at most once (download vs. timeout).
-final class Once: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if done { return false }
-        done = true
-        return true
-    }
-}
 
 /// Checks that the agent may read the root, off-thread with a timeout: while
 /// a macOS permission prompt is up, file access blocks until it's answered.

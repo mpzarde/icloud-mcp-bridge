@@ -2,6 +2,7 @@ import BridgeCore
 import DriveModule
 import EventKitModules
 import Foundation
+import PhotosModule
 
 // The MCP server. launchd runs it from inside iCloud MCP Bridge.app
 // (Contents/MacOS/bridge-agent) after the app registers it with SMAppService.
@@ -85,16 +86,33 @@ do {
 
 let eventKit = EventKitStore()
 let system = SystemModule()
+let drive = DriveModule(root: ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_DRIVE_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) })
+
+/// Lets other modules (photos_export) write into iCloud Drive only when the
+/// iCloud Drive service is on, allows changes and isn't blocked.
+final class RegistryRef: @unchecked Sendable { weak var registry: ModuleRegistry? }
+let registryRef = RegistryRef()
+let photos = PhotosModule(driveRoot: drive.root) { [registryRef, drive] in
+    guard let registry = registryRef.registry else { return "the bridge isn't ready" }
+    let s = registry.settings(for: drive)
+    if !s.enabled { return "the iCloud Drive service is turned off in iCloud MCP Bridge." }
+    if !s.allowWrites { return "changes are turned off for iCloud Drive in iCloud MCP Bridge." }
+    if let reason = registry.blockedReason(drive) { return "iCloud Drive is unavailable: \(reason)" }
+    return nil
+}
+
 let registry = ModuleRegistry(
     modules: [
         system,
         CalendarModule(store: eventKit),
         RemindersModule(store: eventKit),
-        DriveModule(root: ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_DRIVE_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }),
+        drive,
+        photos,
     ],
     settings: settings
 )
 system.registry = registry
+registryRef.registry = registry
 let activity = ActivityLog()
 
 let mcp = MCPServer(token: token, registry: registry, activity: activity)

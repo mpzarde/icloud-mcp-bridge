@@ -2,7 +2,7 @@
 
 A Mac app that exposes your **iCloud data**, as synced to that Mac, to Claude as an MCP server. Claude (for example as a custom connector) reaches it over **Streamable HTTP** through a **Cloudflare Tunnel**.
 
-The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach. FileManager and Spotlight give it **iCloud Drive**, including files that are only in the cloud.
+The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach. FileManager and Spotlight give it **iCloud Drive**, including files that are only in the cloud, and PhotoKit gives it the **Photos** library.
 
 ```
 Claude ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared ──▶ 127.0.0.1:8765  bridge-agent ──EventKit──▶ Calendar / Reminders
@@ -33,6 +33,16 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
 | iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`), PDFKit, ImageIO | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
+
+| Photos (**off by default**) | `photos_search`, `photos_get`, `photos_contact_sheet`, `photos_albums`, `photos_stats`, `photos_create_album`, `photos_add_to_album`, `photos_set_favorite`, `photos_export` | PhotoKit, CoreLocation (geocoding), ImageIO | Photos permission and library size; shared albums count as the iCloud signal, since no public API reports whether iCloud Photos is on |
+
+### Photos
+
+* **Off until you switch it on** in Services. Switching it on shows the macOS Photos prompt right away. Changes are off by default too.
+* **Search** by date range, place (a place name looked up with Apple's geocoder, or latitude/longitude, plus a radius), photo or video, kind (screenshot, selfie, live, portrait, panorama, HDR, slo-mo, time-lapse), favorites and album. Only photos with a saved location can match a place.
+* **Seeing photos:** `photos_get` returns the photo as an image (512, 1024 or 1568 px). For a video it returns a single frame. `details: true` adds camera information. `photos_contact_sheet`, or `preview: true` on a search, returns a numbered grid of up to 30 thumbnails in one image. Photos stored only in iCloud download on request.
+* **Not possible:** searching by person or face. PhotoKit doesn't expose People, and Claude doesn't do facial recognition.
+* **Changes**, when allowed: create albums, add to your albums, and set favorites. There's no delete, and the Hidden album and Recently Deleted are excluded. `photos_export` saves full-quality files into an iCloud Drive folder, and only when the iCloud Drive service allows changes.
 
 ### iCloud Drive
 
@@ -71,7 +81,7 @@ Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`
 
 The app picks the new service up automatically. Tool names must be unique across modules, and the agent checks this at startup.
 
-Planned: Photos (PhotoKit), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Mail is still open. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
+Planned: Vision features for Photos (text recognition, image classification, "more like this" on a filtered set), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Mail is still open. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
 
 ## Requirements
 
@@ -142,6 +152,7 @@ Run from Terminal, macOS checks the permissions against Terminal, not against th
 Sources/BridgeCore/       HTTP server, MCP (JSON-RPC), BridgeModule + registry, settings, tokens, control API, activity log
 Sources/EventKitModules/  EventKitStore, CalendarModule, RemindersModule
 Sources/DriveModule/      DriveModule (tool schemas), DriveStore (paths, read/write, Spotlight search, health)
+Sources/PhotosModule/     PhotosModule (tool schemas), PhotosStore (search, images, contact sheets, albums, export)
 Sources/bridge-agent/     agent entry point: wires modules, servers, SIGTERM
 Sources/iCloudBridge/     SwiftUI app: ServiceController (SMAppService/launchctl), ControlClient, views
 packaging/                Info.plist, agent.plist (bundled LaunchAgent), cloudflared example

@@ -93,7 +93,7 @@ struct MenuContent: View {
         Button("Copy Connector URL") { model.copy(model.connectorURL ?? model.localEndpoint, what: "the connector URL") }
             .disabled(model.token == nil)
         Divider()
-        Button("Quit (the service keeps running)") { NSApp.terminate(nil) }
+        Button("Quit") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }

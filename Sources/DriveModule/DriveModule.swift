@@ -15,6 +15,9 @@ public final class DriveModule: BridgeModule, @unchecked Sendable {
 
     private let store: DriveStore
 
+    /// The iCloud Drive folder this module serves (other modules export into it).
+    public var root: URL { store.root }
+
     /// `root` is for development and tests; normally it's the real iCloud Drive folder.
     public init(root: URL? = nil) {
         store = DriveStore(root: root ?? DriveStore.defaultRoot)
