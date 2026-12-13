@@ -5,20 +5,21 @@
 # EventKitModules  Calendar + Reminders (EventKit)
 # DriveModule      iCloud Drive files (FileManager, NSFileCoordinator, Spotlight)
 # PhotosModule     Photos library (PhotoKit)
+# MailModule       Mail over IMAP/SMTP (SwiftMail)
 # bridge-agent     the MCP server, run by launchd from Contents/MacOS inside the app
 # iCloudBridge     the SwiftUI menu-bar app that installs and manages the agent
 name: iCloudBridge
 
 options:
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"                 # SwiftMail (swift-nio-imap) needs macOS 15
   createIntermediateGroups: true
   groupSortPosition: top
 
 settings:
   base:
     SWIFT_VERSION: "5.0"            # Swift 6 toolchain, Swift 5 language mode
-    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
     # The Makefile passes the identity from .env (CODESIGN_IDENTITY); "-" is ad-hoc.
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
@@ -30,6 +31,13 @@ settings:
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "1"
     DEAD_CODE_STRIPPING: YES
+
+packages:
+  SwiftMail:
+    url: https://github.com/Cocoanetics/SwiftMail
+    # Release 1.18.0, pinned by commit: SwiftMail pins swift-nio-imap to a commit,
+    # and SPM won't take that through a version requirement. Bump to the next tag.
+    revision: 3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e
 
 targetTemplates:
   Library:
@@ -75,6 +83,15 @@ targets:
       - sdk: CoreLocation.framework
       - sdk: AppKit.framework
 
+  MailModule:
+    templates: [Library]
+    sources: [Sources/MailModule]
+    dependencies:
+      - target: BridgeCore
+        link: false
+      - package: SwiftMail      # Xcode links it into bridge-agent through this library
+      - sdk: Security.framework
+
   bridge-agent:
     type: tool
     platform: macOS
@@ -92,6 +109,8 @@ targets:
       - target: EventKitModules
       - target: DriveModule
       - target: PhotosModule
+      - target: MailModule
+      - sdk: Security.framework
       - sdk: Network.framework
       - sdk: EventKit.framework
       - sdk: Photos.framework

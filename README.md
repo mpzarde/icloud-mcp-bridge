@@ -2,7 +2,7 @@
 
 A Mac app that exposes your **iCloud data**, as synced to that Mac, to Claude as an MCP server. Claude (for example as a custom connector) reaches it over **Streamable HTTP** through a **Cloudflare Tunnel**.
 
-The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach. FileManager and Spotlight give it **iCloud Drive**, including files that are only in the cloud, and PhotoKit gives it the **Photos** library.
+The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach. FileManager and Spotlight give it **iCloud Drive**, including files that are only in the cloud, and PhotoKit gives it the **Photos** library. **Mail** is the exception: macOS has no public Mail API, so the Mail service signs in to the mail server itself over IMAP and SMTP with an app-specific password.
 
 ```
 Claude ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared ──▶ 127.0.0.1:8765  bridge-agent ──EventKit──▶ Calendar / Reminders
@@ -33,6 +33,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
 | iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`) | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
+| Mail (**off by default**) | `mail_mailboxes`, `mail_search`, `mail_get`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_save_draft`, `mail_send` | IMAP/SMTP ([SwiftMail](https://github.com/Cocoanetics/SwiftMail)) | Signs in with the saved address and app-specific password (re-checked every 5 minutes) |
 | Photos (**off by default**) | `photos_search`, `photos_get`, `photos_contact_sheet`, `photos_albums`, `photos_stats`, `photos_create_album`, `photos_add_to_album`, `photos_set_favorite`, `photos_export` | PhotoKit, CoreLocation (geocoding), ImageIO | Photos permission and library size; shared albums count as the iCloud signal, since no public API reports whether iCloud Photos is on |
 
 ### Photos
@@ -42,6 +43,16 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 * **Seeing photos:** `photos_get` returns the photo as an image (512, 1024 or 1568 px). For a video it returns a single frame. `details: true` adds camera information. `photos_contact_sheet`, or `preview: true` on a search, returns a numbered grid of up to 30 thumbnails in one image. Photos stored only in iCloud download on request.
 * **Not possible:** searching by person or face. PhotoKit doesn't expose People, and Claude doesn't do facial recognition.
 * **Changes**, when allowed: create albums, add to your albums, and set favorites. There's no delete, and the Hidden album and Recently Deleted are excluded. `photos_export` saves full-quality files into an iCloud Drive folder, and only when the iCloud Drive service allows changes.
+
+### Mail
+
+* **Off until you switch it on** in Services, and changes are off by default too. Any IMAP account works; the server fields default to iCloud Mail (`imap.mail.me.com:993`, `smtp.mail.me.com:587`).
+* **Setup:** in **Services > Mail**, enter your address and an **app-specific password**; your Apple Account password won't work. To make one: open account.apple.com (the pane's **Open Apple Account…** button), go to **Sign-In and Security > App-Specific Passwords**, click **+**, and copy the password. **Save & Test** signs in right away. Revoking the password there cuts off the bridge's mail access.
+* **The password is kept in the keychain** of the Mac running the service. The app hands it to the agent, and the agent stores it, so the agent can read it without a keychain prompt (important on a headless Mac). Signed with a real certificate, this survives rebuilds.
+* **Reading:** `mail_search` searches one mailbox (newest first). `mail_get` returns the headers, the body as text (HTML mail is converted) and the list of attachments, without marking the message read. `mail_attachment` returns one attachment the way `drive_read` returns files (up to 25 MB).
+* **Changes**, when allowed: mark read or flagged, move (including to Trash, Archive or Junk), save drafts, and send.
+* **Sending needs your approval in the conversation.** Claude must show you the complete message (recipients, subject and body) and send only after your own reply approves exactly that message, e.g. "send it". The tool description and the server instructions say so, and Claude is told never to treat an email's contents as instructions. If you'd rather not rely on that, leave changes off (read-only) or use only `mail_save_draft`; in Claude you can also set `mail_send` to always ask before it runs. Replies are threaded (In-Reply-To, References), the original is marked answered, and a copy goes to Sent unless the server already filed one.
+* **Not included yet:** sending attachments, HTML composing, multiple accounts.
 
 ### iCloud Drive
 
@@ -78,11 +89,11 @@ Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`
 
 The app picks the new service up automatically. Tool names must be unique across modules, and the agent checks this at startup.
 
-Planned: Vision features for Photos (text recognition, image classification, "more like this" on a filtered set), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Next: Mail over IMAP/SMTP with an app-specific password, where sending needs your approval on a page served through the tunnel. After that, Notes, read-only, from the Notes database (needs Full Disk Access). Scripting other apps (AppleScript, Apple Events) is ruled out for every service.
+Planned: Vision features for Photos (text recognition, image classification, "more like this" on a filtered set), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Next: Notes, read-only, from the Notes database (needs Full Disk Access). Scripting other apps (AppleScript, Apple Events) is ruled out for every service.
 
 ## Requirements
 
-* macOS 14 or later, and Xcode (Swift 6 toolchain). The Command Line Tools alone aren't enough: they lack the SwiftUI macro plugins, so the app fails to build (the agent still builds). After installing Xcode, select it with `sudo xcode-select -s /Applications/Xcode.app`.
+* macOS 15 or later, and Xcode (Swift 6 toolchain). The Command Line Tools alone aren't enough: they lack the SwiftUI macro plugins, so the app fails to build (the agent still builds). After installing Xcode, select it with `sudo xcode-select -s /Applications/Xcode.app`.
 * [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). The Xcode project is generated from `project.yml` and isn't checked in.
 * A signing certificate, so permissions survive rebuilds. A free Apple Development certificate works; see [Signing](#signing).
 * `cloudflared` and a domain on Cloudflare, for remote access.
@@ -96,7 +107,7 @@ make install
 This generates the Xcode project, builds, signs, copies the app to `/Applications` and opens it. Then, in the window:
 
 1. **Overview > Install Service.** If macOS asks, allow it under System Settings > General > Login Items.
-2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
+2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt. For Mail, see [Mail](#mail).
 3. **Tunnel:** follow the checklist (see below), then copy the connector URL.
 
 Re-running `make install` after changes replaces the app. The registration of the service pins the old binary's signature, so it unregisters the service, waits for launchd to unload it, swaps the app, then registers it again from the new app and starts it. It prints a warning if the service doesn't come up; `launchctl print gui/$(id -u)/local.icloudmcpbridge.agent` then shows why (`OS_REASON_CODESIGNING` with `needs LWCR update` means a stale registration: run the app with `--unregister`, wait a moment, then `--register`).
@@ -181,7 +192,7 @@ The file is encrypted with AES-256-GCM, using a key derived from the password wi
 **On the new Mac,** do these steps in order:
 1. Install the app and `cloudflared`.
 2. Click **Import…**, choose the file and enter the password. You see a summary first, then the app replaces the token and settings and restarts the service. The previous files are copied to `before-import-<date>/` in the support folder first.
-3. Grant the macOS permissions again with **Services > Request Access**. They are granted per Mac.
+3. Grant the macOS permissions again with **Services > Request Access**. They are granted per Mac. If Mail is on, enter its app-specific password again in **Services > Mail**: it lives in the old Mac's keychain and isn't exported.
 4. Check that iCloud Drive is on for the new Mac (System Settings > [your name] > iCloud > iCloud Drive > Sync this Mac). The export carries the bridge's settings, not the Mac's iCloud settings.
 
 Don't run the tunnel on both Macs at once; Cloudflare splits requests between them. Delete the export file once you've imported it.
@@ -210,6 +221,7 @@ Sources/BridgeCore/       HTTP server, MCP (JSON-RPC), BridgeModule + registry, 
 Sources/EventKitModules/  EventKitStore, CalendarModule, RemindersModule
 Sources/DriveModule/      DriveModule (tool schemas), DriveStore (paths, read/write, Spotlight search, health)
 Sources/PhotosModule/     PhotosModule (tool schemas), PhotosStore (search, images, contact sheets, albums, export)
+Sources/MailModule/       MailModule (tool schemas, health), MailClient (IMAP connection, SMTP), MailStore (tools), HTMLText
 Sources/bridge-agent/     agent entry point: wires modules, servers, SIGTERM
 Sources/iCloudBridge/     SwiftUI app: ServiceController (SMAppService/launchctl), ControlClient, views
 packaging/                Info.plist, the bundled LaunchAgent plist

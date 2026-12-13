@@ -236,6 +236,29 @@ final class BridgeModel: ObservableObject {
         saveSettings(restart: false)
     }
 
+    /// Saves the Mail account; a non-empty password goes to the agent's keychain.
+    /// Then signs in once, so the pane shows whether it works.
+    func saveMail(_ mail: MailSettings, password: String) {
+        settings.mail = mail
+        perform(nil) {
+            try self.settings.save()
+            guard self.isRunning else {
+                self.message = "Saved. Start the service to store the password and sign in."
+                return
+            }
+            let client = ControlClient(port: self.settings.controlPort)
+            _ = try await client.reload()
+            if !password.isEmpty {
+                try await client.setSecret(module: "mail", name: "password", value: password)
+            }
+            self.authorizing.insert("mail")
+            defer { self.authorizing.remove("mail") }
+            let health = try await client.authorize("mail")
+            self.message = "Mail: \(health.summary)"
+            await self.refresh()
+        }
+    }
+
     func authorize(_ module: ModuleStatus) {
         authorizing.insert(module.id)
         Task {

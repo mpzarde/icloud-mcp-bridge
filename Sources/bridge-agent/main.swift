@@ -2,6 +2,7 @@ import BridgeCore
 import DriveModule
 import EventKitModules
 import Foundation
+import MailModule
 import PhotosModule
 
 // The MCP server. launchd runs it from inside iCloud MCP Bridge.app
@@ -108,6 +109,8 @@ let photos = PhotosModule(driveRoot: drive.root) { [registryRef, drive] in
     return nil
 }
 
+let mail = MailModule { [registryRef] in registryRef.registry?.currentSettings.mail ?? MailSettings() }
+
 let registry = ModuleRegistry(
     modules: [
         system,
@@ -115,6 +118,7 @@ let registry = ModuleRegistry(
         RemindersModule(store: eventKit),
         drive,
         photos,
+        mail,
     ],
     settings: settings
 )

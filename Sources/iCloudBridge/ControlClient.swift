@@ -20,7 +20,14 @@ struct ControlClient {
         try await request("POST", "/modules/\(module)/authorize", timeout: 300)
     }
 
-    private func request<T: Decodable>(_ method: String, _ path: String, timeout: TimeInterval = 3) async throws -> T {
+    struct OK: Decodable { var ok: Bool }
+    /// Hands a secret to the agent, which keeps it in the keychain ("" deletes it).
+    func setSecret(module: String, name: String, value: String) async throws {
+        let body = try JSONEncoder().encode(["value": value])
+        let _: OK = try await request("POST", "/secrets/\(module)/\(name)", body: body)
+    }
+
+    private func request<T: Decodable>(_ method: String, _ path: String, timeout: TimeInterval = 3, body: Data? = nil) async throws -> T {
         guard let token = Tokens.read(Paths.controlTokenFile) else {
             throw ToolError("The agent hasn't run yet (no control token).")
         }
@@ -28,6 +35,10 @@ struct ControlClient {
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

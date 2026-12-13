@@ -1,3 +1,4 @@
+import AppKit
 import BridgeCore
 import SwiftUI
 
@@ -96,6 +97,9 @@ struct ModuleRow: View {
             if module.id == "drive" {
                 DriveReadLimitRow().padding(.leading, 44)
             }
+            if module.id == "mail" {
+                MailAccountView(module: module).padding(.leading, 44)
+            }
 
             if expanded || (module.enabled && module.health.blocking) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -143,5 +147,82 @@ struct DriveReadLimitRow: View {
         }
         model.setDriveReadLimit(megabytes: value)
         text = String(model.settings.driveReadLimitMB)
+    }
+}
+
+/// The Mail account: address, app-specific password and servers.
+struct MailAccountView: View {
+    @EnvironmentObject var model: BridgeModel
+    let module: ModuleStatus
+    @State private var mail = MailSettings()
+    @State private var password = ""
+    @State private var showServers = false
+    @State private var showHelp = false
+
+    private var hasPassword: Bool { module.health.summary != "No password for \(model.settings.mail.address)" && model.settings.mail.isConfigured }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                GridRow {
+                    Text("Address:")
+                    TextField("name@icloud.com", text: $mail.address).frame(maxWidth: 260)
+                }
+                GridRow {
+                    Text("Name:")
+                    TextField("Shown as the sender (optional)", text: $mail.name).frame(maxWidth: 260)
+                }
+                GridRow {
+                    Text("Password:")
+                    SecureField(hasPassword ? "Saved (type to replace)" : "App-specific password", text: $password)
+                        .frame(maxWidth: 260)
+                }
+            }
+            DisclosureGroup("How to get an app-specific password", isExpanded: $showHelp) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("iCloud Mail needs an app-specific password; your Apple Account password won't work.")
+                    Text("1. Open your Apple Account (button below) and sign in.")
+                    Text("2. Go to Sign-In and Security > App-Specific Passwords.")
+                    Text("3. Click +, name it \u{201C}iCloud MCP Bridge\u{201D}, and copy the password it shows (xxxx-xxxx-xxxx-xxxx).")
+                    Text("4. Paste it above and click Save & Test. It's stored in this Mac's keychain.")
+                    Text("Revoking it there cuts off the bridge's mail access at once. For another provider, use its app password and set the servers below.")
+                        .foregroundStyle(.secondary)
+                    Button("Open Apple Account…") {
+                        NSWorkspace.shared.open(URL(string: MailSettings.appSpecificPasswordURL)!)
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.top, 4)
+            }
+            DisclosureGroup("Servers", isExpanded: $showServers) {
+                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
+                    GridRow {
+                        Text("IMAP:")
+                        TextField("imap.mail.me.com", text: $mail.imapHost).frame(width: 200)
+                        TextField("993", value: $mail.imapPort, format: .number.grouping(.never)).frame(width: 60)
+                    }
+                    GridRow {
+                        Text("SMTP:")
+                        TextField("smtp.mail.me.com", text: $mail.smtpHost).frame(width: 200)
+                        TextField("587", value: $mail.smtpPort, format: .number.grouping(.never)).frame(width: 60)
+                    }
+                }
+                .padding(.top, 4)
+                Toggle("Save a copy of sent mail in Sent (skipped if the server already did)", isOn: $mail.saveSentCopy)
+            }
+            HStack {
+                Button("Save & Test") {
+                    model.saveMail(mail, password: password.trimmingCharacters(in: .whitespaces))
+                    password = ""
+                }
+                .disabled(mail.address.trimmingCharacters(in: .whitespaces).isEmpty)
+                if model.authorizing.contains("mail") { ProgressView().controlSize(.small) }
+                if mail != model.settings.mail { Text("Unsaved changes").font(.caption).foregroundStyle(.orange) }
+            }
+            Text("Claude sends mail only after you approve the exact message in the conversation.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .onAppear { mail = model.settings.mail }
     }
 }

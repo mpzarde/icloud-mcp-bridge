@@ -7,7 +7,8 @@ import Foundation
 ///   GET  /status                      AgentStatus
 ///   GET  /activity?limit=200          ActivitySnapshot
 ///   POST /reload                      re-read settings.json
-///   POST /modules/<id>/authorize      ask macOS for the module's permission
+///   POST /modules/<id>/authorize      ask macOS for the module's permission (Mail: test the sign-in)
+///   POST /secrets/<module>/<name>     {"value": "..."} store a secret in the keychain ("" deletes it)
 ///   POST /stop                        exit cleanly (launchd won't restart it)
 public final class ControlAPI: @unchecked Sendable {
     private let token: String
@@ -75,6 +76,22 @@ public final class ControlAPI: @unchecked Sendable {
             registry.record(health, for: module)
             log("\(module.id): \(health.summary)")
             return .encoded(health)
+
+        case ("POST", let p) where p.count == 3 && p[0] == "secrets":
+            guard registry.module(id: p[1]) != nil, p[2].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else {
+                return .text("Unknown secret", status: 404)
+            }
+            struct Body: Decodable { var value: String? }
+            guard let body = try? JSONDecoder().decode(Body.self, from: request.body) else {
+                return .text("Expected {\"value\": \"...\"}", status: 400)
+            }
+            do {
+                try Secrets.set(body.value, module: p[1], name: p[2])
+            } catch {
+                return .text("\(error)", status: 500)
+            }
+            log("\(p[1]) \(p[2]) \(nonEmpty(body.value) == nil ? "removed" : "saved") in the keychain")
+            return .json(["ok": true])
 
         case ("POST", ["stop"]):
             log("stop requested from the app")

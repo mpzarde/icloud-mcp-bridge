@@ -35,6 +35,40 @@ public struct TunnelSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// The Mail account (IMAP + SMTP). The app-specific password is in the
+/// keychain (Secrets, module "mail", name "password"), not here.
+public struct MailSettings: Codable, Equatable, Sendable {
+    /// Sign-in name and From address, e.g. name@icloud.com.
+    public var address = ""
+    /// Display name for From; empty means just the address.
+    public var name = ""
+    public var imapHost = "imap.mail.me.com"
+    public var imapPort = 993
+    public var smtpHost = "smtp.mail.me.com"
+    public var smtpPort = 587
+    /// Put a copy of sent mail in the Sent mailbox, unless the server already did.
+    public var saveSentCopy = true
+
+    public init() {}
+
+    public var isConfigured: Bool { !address.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Where iCloud app-specific passwords are made (Sign-In and Security).
+    public static let appSpecificPasswordURL = "https://account.apple.com/account/manage/section/security"
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = MailSettings()
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? d.address
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? d.name
+        imapHost = try c.decodeIfPresent(String.self, forKey: .imapHost) ?? d.imapHost
+        imapPort = try c.decodeIfPresent(Int.self, forKey: .imapPort) ?? d.imapPort
+        smtpHost = try c.decodeIfPresent(String.self, forKey: .smtpHost) ?? d.smtpHost
+        smtpPort = try c.decodeIfPresent(Int.self, forKey: .smtpPort) ?? d.smtpPort
+        saveSentCopy = try c.decodeIfPresent(Bool.self, forKey: .saveSentCopy) ?? d.saveSentCopy
+    }
+}
+
 /// ~/Library/Application Support/icloud-mcp-bridge/settings.json. Written by the
 /// app, read by the agent at start and on POST /reload.
 public struct BridgeSettings: Codable, Equatable, Sendable {
@@ -51,6 +85,7 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
     /// response (base64 adds a third), so the real ceiling is what the client accepts.
     public var driveReadLimitMB = BridgeSettings.defaultDriveReadLimitMB
     public static let defaultDriveReadLimitMB = 50
+    public var mail = MailSettings()
 
     public init() {}
 
@@ -64,6 +99,7 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
         modules = try c.decodeIfPresent([String: ModuleSettings].self, forKey: .modules) ?? [:]
         tunnel = try c.decodeIfPresent(TunnelSettings.self, forKey: .tunnel) ?? TunnelSettings()
         driveReadLimitMB = max(1, try c.decodeIfPresent(Int.self, forKey: .driveReadLimitMB) ?? defaults.driveReadLimitMB)
+        mail = try c.decodeIfPresent(MailSettings.self, forKey: .mail) ?? MailSettings()
     }
 
     public static func load(from url: URL = Paths.settingsFile) -> BridgeSettings {
