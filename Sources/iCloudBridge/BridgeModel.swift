@@ -8,6 +8,8 @@ struct TunnelStatus: Equatable {
     var publicReachable: Bool?
     var checkedAt: Date?
     var detail = ""
+    /// What to do about a failed check, when the cause is recognisable.
+    var hint: String?
 }
 
 enum ServiceSummary {
@@ -115,19 +117,73 @@ final class BridgeModel: ObservableObject {
         if let base = settings.publicBase, let url = URL(string: "\(base)/healthz") {
             var request = URLRequest(url: url)
             request.timeoutInterval = 5
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let host = url.host ?? base
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 status.publicReachable = code == 200 && String(data: data, encoding: .utf8) == "ok"
                 status.detail = status.publicReachable == true ? "\(base) answers" : "\(base) returned HTTP \(code)"
+                if status.publicReachable != true { status.hint = Self.hint(httpStatus: code, host: host) }
             } catch {
                 status.publicReachable = false
                 status.detail = "\(base): \(error.localizedDescription)"
+                status.hint = await Self.hint(error: error, host: host)
             }
         } else {
             status.detail = "No public hostname yet: set one up in the Tunnel pane."
         }
         tunnel = status
+    }
+
+    private static func hint(httpStatus code: Int, host: String) -> String? {
+        switch code {
+        case 403:
+            return "Cloudflare refused the request. Bot Fight Mode or a WAF rule is probably blocking it: add a skip rule for \(host) (Security > WAF), or turn Bot Fight Mode off."
+        case 530, 502, 1033:
+            return "Cloudflare has the name but can't reach a running tunnel for it. Check that step 5 shows Connected, and that the hostname in step 4 belongs to this tunnel."
+        case 404:
+            return "Something answered, but not the bridge. The DNS record may point at a different tunnel or service; reconnect the hostname in step 4."
+        default:
+            return nil
+        }
+    }
+
+    private static func hint(error: Error, host: String) async -> String? {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return nil }
+        switch ns.code {
+        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+            if await publicDNSHasRecord(host) {
+                return "Public DNS already has \(host), but this Mac cached an earlier \"not found\" answer (it clears by itself within about 30 minutes). To clear it now, run in Terminal: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder"
+            }
+            return "\(host) isn't in public DNS yet. New records usually appear within a minute; if it stays missing, reconnect the hostname in step 4."
+        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
+             NSURLErrorClientCertificateRejected, -1200:
+            return certificateHint(host)
+        case NSURLErrorTimedOut:
+            return "No answer in time. Check that step 5 shows Connected."
+        default:
+            return nil
+        }
+    }
+
+    /// Cloudflare's free Universal SSL covers example.com and *.example.com, one level deep.
+    static func certificateHint(_ host: String) -> String {
+        "Cloudflare has no HTTPS certificate for \(host). Its free certificate covers yourdomain.com and *.yourdomain.com only, one level deep, so a name like mcp.home.yourdomain.com fails. Use a name one level down (e.g. mcp.yourdomain.com) in step 4, or add Advanced Certificate Manager in Cloudflare (SSL/TLS > Edge Certificates)."
+    }
+
+    /// Asks Cloudflare's public DNS-over-HTTPS resolver, bypassing this Mac's cache.
+    private static func publicDNSHasRecord(_ host: String) async -> Bool {
+        var components = URLComponents(string: "https://cloudflare-dns.com/dns-query")!
+        components.queryItems = [URLQueryItem(name: "name", value: host), URLQueryItem(name: "type", value: "A")]
+        var request = URLRequest(url: components.url!)
+        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 5
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answers = json["Answer"] as? [[String: Any]] else { return false }
+        return !answers.isEmpty
     }
 
     // MARK: - Service actions

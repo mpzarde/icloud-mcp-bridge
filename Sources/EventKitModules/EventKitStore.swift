@@ -97,6 +97,7 @@ public actor EventKitStore {
         [
             "id": calendar.calendarIdentifier,
             "title": calendar.title,
+            "color": hexColor(calendar.cgColor),
             "account": calendar.source?.title ?? "",
             "type": typeName(calendar.type),
             "writable": calendar.allowsContentModifications,
@@ -146,6 +147,109 @@ public actor EventKitStore {
             throw ToolError("'\(calendar.title)' is read-only.")
         }
         return calendar
+    }
+
+    // MARK: - Reminder list maintenance
+
+    public func createReminderList(_ args: Args) throws -> [String: Any] {
+        try ensure(.reminder)
+        let title = try args.requiredString("title").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw ToolError("title can't be empty.") }
+        let source = try reminderSource(args.string("account"))
+        let list = EKCalendar(for: .reminder, eventStore: store)
+        list.title = title
+        list.source = source
+        if let color = args.string("color") { list.cgColor = try Self.parseColor(color) }
+        try store.saveCalendar(list, commit: true)
+        return ["created": true, "list": Self.calendarDict(list, defaultID: store.defaultCalendarForNewReminders()?.calendarIdentifier)]
+    }
+
+    public func updateReminderList(_ args: Args) throws -> [String: Any] {
+        try ensure(.reminder)
+        let list = try editableList(try args.requiredString("list"))
+        var changed = false
+        if let title = args.string("title") {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { throw ToolError("title can't be empty.") }
+            list.title = trimmed
+            changed = true
+        }
+        if let color = args.string("color") {
+            list.cgColor = try Self.parseColor(color)
+            changed = true
+        }
+        guard changed else { throw ToolError("Pass title and/or color to change.") }
+        try store.saveCalendar(list, commit: true)
+        return ["updated": true, "list": Self.calendarDict(list, defaultID: store.defaultCalendarForNewReminders()?.calendarIdentifier)]
+    }
+
+    /// Deleting a list deletes its reminders too, so a non-empty list needs the
+    /// caller to confirm how many reminders will go.
+    public func deleteReminderList(_ args: Args) async throws -> [String: Any] {
+        try ensure(.reminder)
+        let list = try editableList(try args.requiredString("list"))
+        if list.calendarIdentifier == store.defaultCalendarForNewReminders()?.calendarIdentifier {
+            throw ToolError("'\(list.title)' is the default list for new reminders. Choose another default in the Reminders app first.")
+        }
+        let reminders = await fetchReminders(store.predicateForReminders(in: [list]))
+        let open = reminders.filter { !$0.isCompleted }.count
+        if !reminders.isEmpty {
+            let confirmed = args.int("confirm_reminder_count")
+            guard confirmed == reminders.count else {
+                throw ToolError("'\(list.title)' contains \(reminders.count) reminder\(reminders.count == 1 ? "" : "s") (\(open) not completed), which would be deleted with it. Confirm with the user, then call again with confirm_reminder_count: \(reminders.count). Or move them to another list first with update_reminder.")
+            }
+        }
+        let summary = Self.calendarDict(list, defaultID: nil)
+        try store.removeCalendar(list, commit: true)
+        return ["deleted": true, "list": summary, "reminders_deleted": reminders.count]
+    }
+
+    private func editableList(_ ref: String) throws -> EKCalendar {
+        guard let list = try calendars(matching: [ref], for: .reminder)?.first else {
+            throw ToolError("No reminder list '\(ref)'.")
+        }
+        guard list.allowsContentModifications, !list.isImmutable else {
+            throw ToolError("'\(list.title)' can't be changed (it's read-only or managed by its account).")
+        }
+        return list
+    }
+
+    /// The account for a new list: the one named, else the default list's account (normally iCloud).
+    private func reminderSource(_ account: String?) throws -> EKSource {
+        let candidates = store.sources.filter { !$0.calendars(for: .reminder).isEmpty || $0.sourceType == .calDAV || $0.sourceType == .local }
+        if let account = nonEmpty(account) {
+            let matches = candidates.filter { $0.title.caseInsensitiveCompare(account) == .orderedSame || $0.sourceIdentifier == account }
+            guard let match = matches.first else {
+                let names = Set(store.calendars(for: .reminder).compactMap { $0.source?.title }).sorted()
+                throw ToolError("No account named '\(account)'. Accounts with reminder lists: \(names.joined(separator: ", ")).")
+            }
+            return match
+        }
+        if let source = store.defaultCalendarForNewReminders()?.source { return source }
+        if let icloud = candidates.first(where: { Self.isICloud($0) }) { return icloud }
+        throw ToolError("No account to create the list in; pass account (see list_reminder_lists).")
+    }
+
+    private static func hexColor(_ color: CGColor?) -> String {
+        guard let color, let rgb = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
+              let c = rgb.components, c.count >= 3 else { return "" }
+        return String(format: "#%02X%02X%02X", Int(round(c[0] * 255)), Int(round(c[1] * 255)), Int(round(c[2] * 255)))
+    }
+
+    private static let namedColors: [String: String] = [
+        "red": "#FF3B30", "orange": "#FF9500", "yellow": "#FFCC00", "green": "#34C759", "blue": "#007AFF",
+        "purple": "#AF52DE", "brown": "#A2845E", "pink": "#FF2D55", "teal": "#5AC8FA", "gray": "#8E8E93", "grey": "#8E8E93",
+    ]
+
+    private static func parseColor(_ text: String) throws -> CGColor {
+        var hex = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if let named = namedColors[hex] { hex = named.lowercased() }
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else {
+            throw ToolError("color must be #RRGGBB or one of: \(namedColors.keys.filter { $0 != "grey" }.sorted().joined(separator: ", ")).")
+        }
+        return CGColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
     }
 
     // MARK: - Events

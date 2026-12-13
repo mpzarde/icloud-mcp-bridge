@@ -9,7 +9,7 @@ public final class RemindersModule: BridgeModule, @unchecked Sendable {
     public let summary = "Reminders lists synced to this Mac, including iCloud Reminders"
     public let symbolName = "checklist"
     public let privacySettingsURL: String? = "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
-    public let instructions = "Reminders: use list_reminder_lists to find ids. To check a reminder off use update_reminder with completed: true; confirm before deleting."
+    public let instructions = "Reminders: use list_reminder_lists to find ids. Lists can be created, renamed and deleted; deleting a list deletes its reminders, so confirm with the user first. To check a reminder off use update_reminder with completed: true; confirm before deleting."
 
     private let store: EventKitStore
 
@@ -22,6 +22,9 @@ public final class RemindersModule: BridgeModule, @unchecked Sendable {
         case "create_reminder": return try await store.createReminder(args)
         case "update_reminder": return try await store.updateReminder(args)
         case "delete_reminder": return try await store.deleteReminder(args)
+        case "create_reminder_list": return try await store.createReminderList(args)
+        case "update_reminder_list": return try await store.updateReminderList(args)
+        case "delete_reminder_list": return try await store.deleteReminderList(args)
         default: throw ToolError("Unknown tool: \(tool)")
         }
     }
@@ -127,6 +130,47 @@ public final class RemindersModule: BridgeModule, @unchecked Sendable {
           "required": ["reminder_id"]
         },
         "annotations": {"title": "Delete reminder", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
+      },
+      {
+        "name": "create_reminder_list",
+        "description": "Create a Reminders list. It goes in the same account as the default list (normally iCloud, so it syncs to the user's other devices) unless account is given.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": {"type": "string"},
+            "color": {"type": "string", "description": "#RRGGBB, or red, orange, yellow, green, blue, purple, brown, pink, teal, gray."},
+            "account": {"type": "string", "description": "Account name as shown in list_reminder_lists (e.g. iCloud)."}
+          },
+          "required": ["title"]
+        },
+        "annotations": {"title": "Create reminder list", "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
+      },
+      {
+        "name": "update_reminder_list",
+        "description": "Rename a Reminders list or change its color.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "list": {"type": "string", "description": "List id or exact name."},
+            "title": {"type": "string", "description": "New name."},
+            "color": {"type": "string", "description": "#RRGGBB or a color name."}
+          },
+          "required": ["list"]
+        },
+        "annotations": {"title": "Update reminder list", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+      },
+      {
+        "name": "delete_reminder_list",
+        "description": "Delete a Reminders list and every reminder in it, on all the user's devices. An empty list is deleted directly. For a list with reminders, the first call fails and says how many; confirm with the user, then call again with confirm_reminder_count set to that number. The default list can't be deleted.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "list": {"type": "string", "description": "List id or exact name."},
+            "confirm_reminder_count": {"type": "integer", "description": "The number of reminders the list holds (completed included), as reported by the first call."}
+          },
+          "required": ["list"]
+        },
+        "annotations": {"title": "Delete reminder list", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false}
       }
     ]
     """#)

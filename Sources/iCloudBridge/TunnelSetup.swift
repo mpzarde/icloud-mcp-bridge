@@ -31,6 +31,8 @@ final class TunnelSetup: ObservableObject {
     @Published var output = ""
     @Published var loginURL: URL?
     @Published var dnsConflict = false
+    /// After a hostname change: the old DNS record that cloudflared can't remove.
+    @Published var oldRecordNote: String?
 
     private unowned let model: BridgeModel
     private var process: Process?
@@ -161,6 +163,10 @@ final class TunnelSetup: ObservableObject {
         return host
     }
 
+    /// a.b.example.com: deeper than Cloudflare's free certificate covers, unless the
+    /// zone itself has more labels (like example.co.uk), which can't be told apart here.
+    var looksTwoLevelsDeep: Bool { cleanHostname.split(separator: ".").count >= 4 }
+
     var hostnameValid: Bool {
         let host = cleanHostname
         return host.split(separator: ".").count >= 2 && host.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }
@@ -172,7 +178,11 @@ final class TunnelSetup: ObservableObject {
         dnsConflict = false
         Task {
             let args = ["tunnel", "route", "dns"] + (overwrite ? ["--overwrite-dns"] : []) + [tunnel.id, host]
+            let previous = model.settings.tunnel.hostname
             if await run("Pointing \(host) at the tunnel", cloudflared, args) {
+                if !previous.isEmpty && previous != host {
+                    oldRecordNote = "The DNS record for \(previous) still exists in Cloudflare (cloudflared can't remove records). Delete it in the Cloudflare dashboard under DNS > Records if you no longer need it."
+                }
                 model.settings.tunnel.hostname = host
                 model.settings.publicURL = "https://\(host)"
                 model.saveSettings(restart: false)

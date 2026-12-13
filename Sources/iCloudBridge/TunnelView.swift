@@ -139,6 +139,14 @@ struct TunnelView: View {
                 Button(setup.hostnameReady ? "Change Hostname" : "Connect Hostname") { setup.routeHostname(overwrite: false) }
                     .disabled(setup.running != nil || !setup.hostnameValid || (setup.hostnameReady && setup.cleanHostname == tunnel.hostname))
             }
+            if setup.hostnameValid && setup.looksTwoLevelsDeep {
+                Label("If your Cloudflare domain is \(setup.cleanHostname.split(separator: ".").suffix(2).joined(separator: ".")), this name is two levels below it. Cloudflare's free certificate only covers one level (mcp.yourdomain.com), so HTTPS would fail.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange)
+            }
+            if let note = setup.oldRecordNote {
+                Text(note).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
             if setup.hostnameValid && setup.cleanHostname != tunnel.hostname {
                 CommandText("cloudflared tunnel route dns \(tunnel.name.isEmpty ? "<tunnel>" : tunnel.name) \(setup.cleanHostname)")
             }
@@ -197,8 +205,14 @@ struct TunnelView: View {
                 Text(model.tunnel.detail).font(.callout).foregroundStyle(model.tunnel.publicReachable == false ? .orange : .secondary)
             }
             if model.tunnel.publicReachable == false {
-                Text("New DNS names can take a few minutes to work. HTTP 403 usually means Cloudflare's Bot Fight Mode or a WAF rule is blocking it: add a skip rule for \(host).")
-                    .font(.caption).foregroundStyle(.secondary)
+                if let hint = model.tunnel.hint {
+                    Label(hint, systemImage: "lightbulb")
+                        .font(.callout)
+                        .textSelection(.enabled)
+                } else {
+                    Text("New DNS names can take a few minutes to work. HTTP 403 usually means Cloudflare's Bot Fight Mode or a WAF rule is blocking it: add a skip rule for \(host).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if setup.reachable, let url = model.connectorURL {
                 HStack {
