@@ -6,7 +6,7 @@ import SwiftUI
 @main
 enum Entry {
     static func main() {
-        // Headless commands for scripts (uninstall.sh): run without UI and exit.
+        // Headless commands for the Makefile (install, uninstall): run without UI and exit.
         let args = CommandLine.arguments
         if args.contains("--unregister") || args.contains("--register") || args.contains("--service-status")
             || args.contains("--export") || args.contains("--import") {

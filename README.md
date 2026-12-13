@@ -73,32 +73,33 @@ Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`
    * `call`
    * `health()`, which reports the permission and iCloud status
    * `requestAccess()`
-2. Add it to the module list in `Sources/bridge-agent/main.swift` and to the agent's dependencies in `Package.swift`.
+2. Add it to the module list in `Sources/bridge-agent/main.swift` and give it a target in `project.yml`: copy one of the module targets (static library, depends on `BridgeCore` with `link: false`), and add it and its frameworks to `bridge-agent`'s dependencies.
 3. Add any `NS…UsageDescription` keys it needs to `packaging/Info.plist`.
 
 The app picks the new service up automatically. Tool names must be unique across modules, and the agent checks this at startup.
 
-Planned: Vision features for Photos (text recognition, image classification, "more like this" on a filtered set), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Mail is still open. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
+Planned: Vision features for Photos (text recognition, image classification, "more like this" on a filtered set), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Next: Mail over IMAP/SMTP with an app-specific password, where sending needs your approval on a page served through the tunnel. After that, Notes, read-only, from the Notes database (needs Full Disk Access). Scripting other apps (AppleScript, Apple Events) is ruled out for every service.
 
 ## Requirements
 
 * macOS 14 or later, and Xcode (Swift 6 toolchain). The Command Line Tools alone aren't enough: they lack the SwiftUI macro plugins, so the app fails to build (the agent still builds). After installing Xcode, select it with `sudo xcode-select -s /Applications/Xcode.app`.
+* [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). The Xcode project is generated from `project.yml` and isn't checked in.
 * A signing certificate, so permissions survive rebuilds. A free Apple Development certificate works; see [Signing](#signing).
 * `cloudflared` and a domain on Cloudflare, for remote access.
 
 ## Install
 
 ```bash
-./scripts/build-app.sh --install
+make install
 ```
 
-This builds, signs, copies the app to `/Applications` and opens it. Then, in the window:
+This generates the Xcode project, builds, signs, copies the app to `/Applications` and opens it. Then, in the window:
 
 1. **Overview > Install Service.** If macOS asks, allow it under System Settings > General > Login Items.
 2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
 3. **Tunnel:** follow the checklist (see below), then copy the connector URL.
 
-Re-running `build-app.sh --install` after changes replaces the app. The registration of the service pins the old binary's signature, so the script unregisters the service, waits for launchd to unload it, swaps the app, then registers it again from the new app and starts it. It prints a warning if the service doesn't come up; `launchctl print gui/$(id -u)/local.icloudmcpbridge.agent` then shows why (`OS_REASON_CODESIGNING` with `needs LWCR update` means a stale registration: run the app with `--unregister`, wait a moment, then `--register`).
+Re-running `make install` after changes replaces the app. The registration of the service pins the old binary's signature, so it unregisters the service, waits for launchd to unload it, swaps the app, then registers it again from the new app and starts it. It prints a warning if the service doesn't come up; `launchctl print gui/$(id -u)/local.icloudmcpbridge.agent` then shows why (`OS_REASON_CODESIGNING` with `needs LWCR update` means a stale registration: run the app with `--unregister`, wait a moment, then `--register`).
 
 ### Signing
 
@@ -108,17 +109,20 @@ macOS ties the Calendars, Reminders and Photos grants to the app's signature. Si
    * in Xcode: **Settings > Accounts**, add your Apple ID, select the team, **Manage Certificates… > + > Apple Development**; or
    * from the command line, with your Apple ID signed in to Xcode, have Xcode create one by building with automatic signing:
      ```bash
-     xcodebuild -scheme iCloudBridge -destination 'platform=macOS' -derivedDataPath /tmp/bridge-dd \
+     make generate
+     xcodebuild -project iCloudBridge.xcodeproj -scheme iCloudBridge -destination 'platform=macOS' -derivedDataPath /tmp/bridge-dd \
        -allowProvisioningUpdates CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=<TEAM ID> build
      ```
    * or export it from the old Mac's Keychain Access (My Certificates, with its private key) as a `.p12` and import it here.
 2. **Check it:** `security find-identity -v -p codesigning` lists it as `"Apple Development: Your Name (XXXXXXXXXX)"`. The ID in parentheses is your personal ID, not the team ID; `security find-certificate -c "Apple Development" -p | openssl x509 -noout -subject` shows the team as `OU=`.
-3. **Tell the build script:** put the name in `.env` (gitignored; see `.env.example`):
+3. **Tell the build:** put the name in `.env` (gitignored; see `.env.example`):
    ```bash
    CODESIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)"
    ```
-   Without it, the script offers your certificates when run in a terminal (and can save the choice), or signs ad-hoc.
-4. **Rebuild** with `./scripts/build-app.sh --install` and grant the permissions once more. `codesign -dvv "/Applications/iCloud MCP Bridge.app"` should show your team as `TeamIdentifier`.
+   `make identities` lists your certificates. Without the setting, the build signs ad-hoc. `make CODESIGN_IDENTITY=-` forces an ad-hoc build.
+
+   If signing fails with `errSecInternalComponent`, codesign couldn't use the private key without asking (for example over SSH, or from a tool that can't show the keychain prompt). Run `make` in a Terminal window on the Mac and click **Always Allow** at the keychain prompt.
+4. **Rebuild** with `make install` and grant the permissions once more. `codesign -dvv "/Applications/iCloud MCP Bridge.app"` should show your team as `TeamIdentifier`.
 
 ### Upgrading from master-mcp
 
@@ -187,26 +191,35 @@ The same can be done from a terminal with `--export FILE [--no-cert]` and `--imp
 ## Development
 
 ```bash
-swift build
-.build/debug/bridge-agent --port 18765 --control-port 18764   # run the agent by hand
-./scripts/smoke-test.sh http://127.0.0.1:18765
+make            # build/iCloud MCP Bridge.app (Release, universal, signed)
+make install    # build, replace the installed app, restart the service
+make dev        # build the agent (Debug, ad-hoc) and run it on ports 18765/18764; ARGS="--settings …" passes flags
+make smoke      # MCP smoke test against the dev agent (URL=http://127.0.0.1:8765 for the installed one)
+make open       # generate the project and open it in Xcode
+make clean
 ```
 
-Run from Terminal, macOS checks the permissions against Terminal, not against the app. To test without touching real data, use `--settings /path/dev-settings.json` and `ICLOUD_BRIDGE_DRIVE_ROOT=/some/folder`, which stands in for iCloud Drive.
+`project.yml` is the source of truth for targets and build settings. Re-run `make generate` (or any make target) after adding files or editing it. The version comes from `BridgeCore/Paths.swift`, and the build number from the date. The Makefile stamps both into the app.
+
+Run from Terminal, macOS checks the permissions against Terminal, not against the app. To test without touching real data, use `make dev ARGS="--settings /path/dev-settings.json"` and `ICLOUD_BRIDGE_DRIVE_ROOT=/some/folder`, which stands in for iCloud Drive.
 
 ```
+project.yml               XcodeGen spec: static-library modules, bridge-agent (tool), iCloudBridge (app, embeds the agent)
+Makefile                  build, install (service re-registration), dev, smoke, uninstall
 Sources/BridgeCore/       HTTP server, MCP (JSON-RPC), BridgeModule + registry, settings, tokens, control API, activity log
 Sources/EventKitModules/  EventKitStore, CalendarModule, RemindersModule
 Sources/DriveModule/      DriveModule (tool schemas), DriveStore (paths, read/write, Spotlight search, health)
 Sources/PhotosModule/     PhotosModule (tool schemas), PhotosStore (search, images, contact sheets, albums, export)
 Sources/bridge-agent/     agent entry point: wires modules, servers, SIGTERM
 Sources/iCloudBridge/     SwiftUI app: ServiceController (SMAppService/launchctl), ControlClient, views
-packaging/                Info.plist, agent.plist (bundled LaunchAgent), cloudflared example
-scripts/                  build-app.sh, uninstall.sh, smoke-test.sh
+packaging/                Info.plist, the bundled LaunchAgent plist
+scripts/                  smoke-test.sh
 ```
 
 ## Uninstall
 
 ```bash
-./scripts/uninstall.sh
+make uninstall
 ```
+
+This keeps settings and tokens in `~/Library/Application Support/icloud-mcp-bridge`; delete that folder to invalidate the connector URL.

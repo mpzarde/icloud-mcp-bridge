@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum BridgeInfo {
-    /// Stamped into the app's Info.plist by scripts/build-app.sh.
+    /// Stamped into the app's Info.plist by the Makefile (MARKETING_VERSION).
     public static let version = "0.2.0"
     public static let name = "iCloud MCP Bridge"
 }

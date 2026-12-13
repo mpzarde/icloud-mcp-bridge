@@ -1,0 +1,147 @@
+# XcodeGen spec. `make generate` writes iCloudBridge.xcodeproj (gitignored);
+# `make` targets build, install and run from it. See README > Development.
+#
+# BridgeCore       HTTP, MCP, module protocol, settings, control API (no Apple-service deps)
+# EventKitModules  Calendar + Reminders (EventKit)
+# DriveModule      iCloud Drive files (FileManager, NSFileCoordinator, Spotlight)
+# PhotosModule     Photos library (PhotoKit)
+# bridge-agent     the MCP server, run by launchd from Contents/MacOS inside the app
+# iCloudBridge     the SwiftUI menu-bar app that installs and manages the agent
+name: iCloudBridge
+
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"            # Swift 6 toolchain, Swift 5 language mode
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    # The Makefile passes the identity from .env (CODESIGN_IDENTITY); "-" is ad-hoc.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    # No hardened runtime: it would need personal-information entitlements for
+    # Calendars/Reminders/Photos, and the app isn't notarized.
+    ENABLE_HARDENED_RUNTIME: NO
+    # The Makefile stamps these: version from BridgeCore/Paths.swift, build from the date.
+    MARKETING_VERSION: "0.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEAD_CODE_STRIPPING: YES
+
+targetTemplates:
+  Library:
+    type: library.static
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_NAME: $(TARGET_NAME)
+        SKIP_INSTALL: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO   # Swift-only; skips the -Swift.h copy phase
+
+targets:
+  BridgeCore:
+    templates: [Library]
+    sources: [Sources/BridgeCore]
+    dependencies:
+      - sdk: Network.framework
+
+  EventKitModules:
+    templates: [Library]
+    sources: [Sources/EventKitModules]
+    dependencies:
+      - target: BridgeCore
+        link: false
+      - sdk: EventKit.framework
+
+  DriveModule:
+    templates: [Library]
+    sources: [Sources/DriveModule]
+    dependencies:
+      - target: BridgeCore
+        link: false
+      - sdk: PDFKit.framework
+      - sdk: AppKit.framework
+
+  PhotosModule:
+    templates: [Library]
+    sources: [Sources/PhotosModule]
+    dependencies:
+      - target: BridgeCore
+        link: false
+      - sdk: Photos.framework
+      - sdk: CoreLocation.framework
+      - sdk: AppKit.framework
+
+  bridge-agent:
+    type: tool
+    platform: macOS
+    sources: [Sources/bridge-agent]
+    settings:
+      base:
+        PRODUCT_NAME: bridge-agent
+        PRODUCT_BUNDLE_IDENTIFIER: local.icloudmcpbridge.agent
+        # Signing identifier = launchd label, so macOS attributes access to the app.
+        OTHER_CODE_SIGN_FLAGS: --identifier local.icloudmcpbridge.agent
+        SKIP_INSTALL: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO   # Swift-only; skips the -Swift.h copy phase
+    dependencies:
+      - target: BridgeCore
+      - target: EventKitModules
+      - target: DriveModule
+      - target: PhotosModule
+      - sdk: Network.framework
+      - sdk: EventKit.framework
+      - sdk: Photos.framework
+      - sdk: CoreLocation.framework
+      - sdk: PDFKit.framework
+      - sdk: AppKit.framework
+
+  iCloudBridge:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/iCloudBridge
+      - path: packaging/local.icloudmcpbridge.agent.plist
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Library/LaunchAgents
+    settings:
+      base:
+        PRODUCT_NAME: iCloud MCP Bridge
+        EXECUTABLE_NAME: iCloudBridge
+        PRODUCT_BUNDLE_IDENTIFIER: local.icloudmcpbridge.app
+        INFOPLIST_FILE: packaging/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: ""
+    dependencies:
+      - target: BridgeCore
+      - sdk: ServiceManagement.framework
+      # The agent ships inside the app, next to the app's own executable.
+      - target: bridge-agent
+        link: false
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+
+schemes:
+  iCloudBridge:
+    build:
+      targets:
+        iCloudBridge: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  bridge-agent:
+    build:
+      targets:
+        bridge-agent: all
+    run:
+      config: Debug
+      commandLineArguments:
+        "--port 18765 --control-port 18764": true
