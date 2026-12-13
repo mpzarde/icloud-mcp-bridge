@@ -111,17 +111,40 @@ if [ "${1:-}" = "--install" ]; then
   WAS_REGISTERED=0
   if [ -x "$INSTALLED" ] && [ "$("$INSTALLED" --service-status 2>/dev/null)" = "Installed" ]; then
     WAS_REGISTERED=1
-    launchctl kill SIGTERM "$GUI/$AGENT_LABEL" 2>/dev/null || true
+    # Unregister explicitly and wait for launchd to unload the job. The
+    # registration pins the old binary's signature (launch constraint), so
+    # registering the new build on top of it fails with OS_REASON_CODESIGNING
+    # whenever the signature changes (always, when signing ad-hoc).
+    "$INSTALLED" --unregister >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+      launchctl print "$GUI/$AGENT_LABEL" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
   fi
   pkill -x "$APP_BIN" 2>/dev/null || true
   sleep 0.5
   rm -rf "$INSTALL_DIR/$NAME.app"
   cp -R "$APP" "$INSTALL_DIR/"
   if [ "$WAS_REGISTERED" = 1 ]; then
+    # Registering straight after the copy can still pick up the old launch
+    # constraint ("needs LWCR update", spawn fails with OS_REASON_CODESIGNING).
+    # Cycling the registration from the new app clears it.
     "$INSTALLED" --register >/dev/null 2>&1 || true
     sleep 1
+    "$INSTALLED" --unregister >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+      launchctl print "$GUI/$AGENT_LABEL" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
+    "$INSTALLED" --register >/dev/null 2>&1 || true
+    sleep 3
     launchctl kickstart "$GUI/$AGENT_LABEL" 2>/dev/null || true
-    echo "    service re-registered and running the new build"
+    sleep 3
+    if launchctl print "$GUI/$AGENT_LABEL" 2>/dev/null | grep -q "job state = running"; then
+      echo "    service re-registered and running the new build"
+    else
+      echo "    warning: the service did not start; check: launchctl print $GUI/$AGENT_LABEL" >&2
+    fi
   fi
   open "$INSTALL_DIR/$NAME.app"
   if [ "$WAS_REGISTERED" = 0 ]; then
