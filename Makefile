@@ -28,9 +28,12 @@ GUI         := gui/$(shell id -u)
 VERSION     := $(shell sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/BridgeCore/Paths.swift)
 BUILD_NUM   := $(shell date +%Y%m%d%H%M)
 SIGN_ID     := $(or $(subst ",,$(CODESIGN_IDENTITY)),-)
+# Package resource bundles (SwiftNIO's privacy manifests) need a team when signing
+# with a certificate; it's the certificate's OU. Override with DEVELOPMENT_TEAM.
+TEAM_ID      = $(or $(subst ",,$(DEVELOPMENT_TEAM)),$(if $(filter -,$(SIGN_ID)),,$(shell security find-certificate -c '$(SIGN_ID)' -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU *= *\([A-Z0-9]*\).*/\1/p')))
 
 XCODEBUILD   = xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -destination 'generic/platform=macOS' -quiet \
-               CODE_SIGN_IDENTITY='$(SIGN_ID)' MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUILD_NUM)
+               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='$(SIGN_ID)' DEVELOPMENT_TEAM='$(TEAM_ID)' MARKETING_VERSION=$(VERSION) CURRENT_PROJECT_VERSION=$(BUILD_NUM)
 
 # Wait (up to 10 s) for launchd to unload the agent.
 WAIT_UNLOADED := for i in $$(seq 1 20); do launchctl print $(GUI)/$(AGENT_LABEL) >/dev/null 2>&1 || break; sleep 0.5; done
