@@ -99,7 +99,7 @@ This builds, signs, copies the app to `/Applications` and opens it. Then, in the
 
 1. **Overview > Install Service.** If macOS asks, allow it under System Settings > General > Login Items.
 2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
-3. **Settings > Public URL:** enter your tunnel hostname. Then **Overview > Copy** the connector URL.
+3. **Tunnel:** follow the checklist (see below), then copy the connector URL.
 
 Re-running `build-app.sh --install` after changes replaces the app. macOS drops an `SMAppService` registration when its app is deleted, so the script registers the service again and starts the new build.
 
@@ -127,14 +127,21 @@ The install removes the old `local.mastermcp.server` LaunchAgent and `~/Applicat
 
 ## Cloudflare Tunnel
 
-```bash
-brew install cloudflared
-cloudflared tunnel login
-cloudflared tunnel create icloud-mcp-bridge
-cloudflared tunnel route dns icloud-mcp-bridge mcp.example.com
-```
+Set it up in the app's **Tunnel** pane. It's a checklist: each step shows what it found on this Mac, the command for the next step, and a button that runs it with live output.
 
-Copy `packaging/cloudflared-config.example.yml` to `~/.cloudflared/config.yml`. It points at `http://127.0.0.1:8765`; never point it at the control port. Then run `cloudflared tunnel run icloud-mcp-bridge` to try it, and `sudo cloudflared service install` to keep it running. The Overview pane shows whether `cloudflared` is running and whether the public URL answers.
+1. **Install cloudflared:** `brew install cloudflared`, or a link to download it if Homebrew isn't installed.
+2. **Sign in to Cloudflare:** `cloudflared tunnel login` opens your browser. Pick the domain the bridge will use. This saves `~/.cloudflared/cert.pem`, so **no API token is needed**. You need a free Cloudflare account with a domain on it.
+3. **Create the tunnel:** `cloudflared tunnel create icloud-mcp-bridge-<mac>`. The name defaults to one per Mac. An existing tunnel with that name can be reused, but only if its credentials are on this Mac.
+4. **Connect a hostname:** `cloudflared tunnel route dns <tunnel> mcp.yourdomain.com` adds the DNS record. If a record with that name already exists, you can replace it, with a warning first.
+5. **Run the tunnel:** a switch. The **bridge service runs cloudflared itself**:
+   * with its own config at `~/Library/Application Support/icloud-mcp-bridge/cloudflared.yml`, so `~/.cloudflared/config.yml` and any other tunnels are untouched
+   * pointed only at the MCP port
+   * started and stopped with the service, and restarted with backoff if it exits; a leftover from a crash is cleaned up
+
+   Its output goes to the bridge log. Its status (connections to Cloudflare) comes from cloudflared's local `/ready` endpoint on `127.0.0.1:8763`.
+6. **Check from the internet:** fetches `https://<hostname>/healthz` through Cloudflare. When it answers, the pane shows the connector URL to copy.
+
+If you already run cloudflared yourself, use "I run cloudflared myself" at the bottom of the pane. Enter its public URL and leave step 5 off. Point your tunnel at `http://127.0.0.1:8765`, never at the control port.
 
 If Bot Fight Mode or WAF rules block Claude's server-to-server requests (you'll see 403s), add a skip rule for the hostname.
 

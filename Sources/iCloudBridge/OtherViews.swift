@@ -89,24 +89,10 @@ struct SettingsView: View {
     @EnvironmentObject var model: BridgeModel
     @State private var port = ""
     @State private var controlPort = ""
-    @State private var publicURL = ""
     @State private var confirmRotate = false
 
     var body: some View {
         Form {
-            Section("Tunnel") {
-                TextField("Public URL", text: $publicURL, prompt: Text("https://mcp.example.com"))
-                Text("The hostname your Cloudflare Tunnel serves. Used to build the connector URL and to check the tunnel.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    Button("Save") {
-                        model.settings.publicURL = publicURL
-                        model.saveSettings(restart: false)
-                        Task { await model.refreshTunnel() }
-                    }
-                }
-            }
             Section("Ports") {
                 TextField("MCP port (the tunnel points here)", text: $port)
                 TextField("Control port (this app only)", text: $controlPort)
@@ -150,7 +136,6 @@ struct SettingsView: View {
     private func load() {
         port = String(model.settings.port)
         controlPort = String(model.settings.controlPort)
-        publicURL = model.settings.publicURL
     }
 
     private func savePorts() {

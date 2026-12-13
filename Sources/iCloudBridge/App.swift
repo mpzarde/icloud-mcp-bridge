@@ -99,13 +99,14 @@ struct MenuContent: View {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
-    case overview, modules, connections, logs, settings
+    case overview, modules, tunnel, connections, logs, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .overview: return "Overview"
         case .modules: return "Services"
+        case .tunnel: return "Tunnel"
         case .connections: return "Connections"
         case .logs: return "Logs"
         case .settings: return "Settings"
@@ -116,6 +117,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "gauge.with.dots.needle.33percent"
         case .modules: return "square.stack.3d.up"
+        case .tunnel: return "network"
         case .connections: return "point.3.connected.trianglepath.dotted"
         case .logs: return "doc.text.magnifyingglass"
         case .settings: return "gearshape"
@@ -125,28 +127,28 @@ enum Pane: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @EnvironmentObject var model: BridgeModel
-    @State private var pane: Pane? = .overview
 
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { pane in
+            List(Pane.allCases, selection: $model.pane) { pane in
                 Label(pane.title, systemImage: pane.symbol).tag(pane)
             }
             .navigationSplitViewColumnWidth(min: 170, ideal: 190)
         } detail: {
             VStack(spacing: 0) {
                 Banner()
-                switch pane ?? .overview {
+                switch model.pane ?? .overview {
                 case .overview: OverviewView()
                 case .modules: ModulesView()
+                case .tunnel: TunnelView(setup: model.tunnelSetup)
                 case .connections: ConnectionsView()
                 case .logs: LogsView()
                 case .settings: SettingsView()
                 }
             }
-            .navigationTitle((pane ?? .overview).title)
+            .navigationTitle((model.pane ?? .overview).title)
         }
-        .onChange(of: pane) { _, new in
+        .onChange(of: model.pane) { _, new in
             model.logsVisible = new == .logs
             if new == .logs { model.loadLogs() }
         }

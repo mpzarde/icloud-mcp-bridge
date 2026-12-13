@@ -9,9 +9,11 @@ public struct AgentStatus: Codable, Sendable {
     public var port: UInt16
     public var modules: [ModuleStatus]
     public var totals: ActivityTotals
+    public var tunnel: TunnelStatusInfo?
 
     public init(version: String, pid: Int32, startedAt: Date, host: String, port: UInt16,
-                modules: [ModuleStatus], totals: ActivityTotals) {
+                modules: [ModuleStatus], totals: ActivityTotals, tunnel: TunnelStatusInfo? = nil) {
+        self.tunnel = tunnel
         self.version = version
         self.pid = pid
         self.startedAt = startedAt

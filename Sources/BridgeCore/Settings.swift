@@ -11,6 +11,30 @@ public struct ModuleSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// The Cloudflare Tunnel the agent runs (set up from the app's Tunnel pane).
+public struct TunnelSettings: Codable, Equatable, Sendable {
+    /// Run cloudflared with the service.
+    public var enabled = false
+    public var name = ""
+    /// Tunnel UUID; its credentials are ~/.cloudflared/<id>.json.
+    public var id = ""
+    /// Public hostname routed to the tunnel, e.g. mcp.example.com.
+    public var hostname = ""
+    /// cloudflared's local metrics/readiness server (loopback only).
+    public var metricsPort: UInt16 = 8763
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        hostname = try c.decodeIfPresent(String.self, forKey: .hostname) ?? ""
+        metricsPort = try c.decodeIfPresent(UInt16.self, forKey: .metricsPort) ?? 8763
+    }
+}
+
 /// ~/Library/Application Support/icloud-mcp-bridge/settings.json. Written by the
 /// app, read by the agent at start and on POST /reload.
 public struct BridgeSettings: Codable, Equatable, Sendable {
@@ -22,6 +46,7 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
     public var publicURL = ""
     /// Per-module overrides, keyed by module id. A missing entry means the module's defaults.
     public var modules: [String: ModuleSettings] = [:]
+    public var tunnel = TunnelSettings()
 
     public init() {}
 
@@ -33,6 +58,7 @@ public struct BridgeSettings: Codable, Equatable, Sendable {
         controlPort = try c.decodeIfPresent(UInt16.self, forKey: .controlPort) ?? defaults.controlPort
         publicURL = try c.decodeIfPresent(String.self, forKey: .publicURL) ?? defaults.publicURL
         modules = try c.decodeIfPresent([String: ModuleSettings].self, forKey: .modules) ?? [:]
+        tunnel = try c.decodeIfPresent(TunnelSettings.self, forKey: .tunnel) ?? TunnelSettings()
     }
 
     public static func load(from url: URL = Paths.settingsFile) -> BridgeSettings {

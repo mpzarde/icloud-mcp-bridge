@@ -115,9 +115,10 @@ system.registry = registry
 registryRef.registry = registry
 let activity = ActivityLog()
 
+let tunnel = TunnelSupervisor()
 let mcp = MCPServer(token: token, registry: registry, activity: activity)
 let control = ControlAPI(token: controlToken, registry: registry, activity: activity,
-                         host: settings.host, port: settings.port) {
+                         host: settings.host, port: settings.port, tunnel: tunnel) {
     var fresh = BridgeSettings.load(from: settingsFile)
     // Ports and host only change on restart; keep what this process is bound to.
     fresh.host = overrides.host
@@ -143,12 +144,14 @@ signal(SIGTERM, SIG_IGN)
 let sigterm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 sigterm.setEventHandler {
     log("SIGTERM: stopping")
+    tunnel.stop()
     exit(0)
 }
 sigterm.resume()
 
 log("\(BridgeInfo.name) agent \(BridgeInfo.version) starting (pid \(ProcessInfo.processInfo.processIdentifier))")
 servers.forEach { $0.start() }
+tunnel.apply(settings)
 
 Task {
     for module in registry.modules where registry.settings(for: module).enabled {

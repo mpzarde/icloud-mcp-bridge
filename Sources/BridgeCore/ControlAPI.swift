@@ -17,9 +17,11 @@ public final class ControlAPI: @unchecked Sendable {
     private let host: String
     private let port: UInt16
     private let reload: @Sendable () -> BridgeSettings
+    private let tunnel: TunnelSupervisor?
 
     public init(token: String, registry: ModuleRegistry, activity: ActivityLog, host: String, port: UInt16,
-                reload: @escaping @Sendable () -> BridgeSettings) {
+                tunnel: TunnelSupervisor? = nil, reload: @escaping @Sendable () -> BridgeSettings) {
+        self.tunnel = tunnel
         self.token = token
         self.registry = registry
         self.activity = activity
@@ -50,6 +52,7 @@ public final class ControlAPI: @unchecked Sendable {
             let wasEnabled = Set(registry.modules.filter { registry.settings(for: $0).enabled }.map(\.id))
             let settings = reload()
             registry.update(settings)
+            tunnel?.apply(settings)
             // A service just switched on asks macOS for its permission now (the
             // prompt waits for the user, so don't hold up this response).
             let switchedOn = registry.modules.filter { registry.settings(for: $0).enabled && !wasEnabled.contains($0.id) }
@@ -75,7 +78,11 @@ public final class ControlAPI: @unchecked Sendable {
 
         case ("POST", ["stop"]):
             log("stop requested from the app")
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { exit(0) }
+            let tunnel = self.tunnel
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+                tunnel?.stop()
+                exit(0)
+            }
             return .text("stopping", status: 200)
 
         default:
@@ -98,6 +105,6 @@ public final class ControlAPI: @unchecked Sendable {
         }
         return AgentStatus(version: BridgeInfo.version, pid: ProcessInfo.processInfo.processIdentifier,
                            startedAt: startedAt, host: host, port: port, modules: modules,
-                           totals: activity.currentTotals)
+                           totals: activity.currentTotals, tunnel: await tunnel?.status())
     }
 }

@@ -4,7 +4,6 @@ import Foundation
 import ServiceManagement
 
 struct TunnelStatus: Equatable {
-    var cloudflaredRunning = false
     /// nil = no public URL configured or not checked yet.
     var publicReachable: Bool?
     var checkedAt: Date?
@@ -40,6 +39,8 @@ final class BridgeModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var busy = false
     @Published var authorizing: Set<String> = []
+    @Published var pane: Pane? = .overview
+    private(set) var tunnelSetup: TunnelSetup!
 
     var logsVisible = false
     let service = ServiceController()
@@ -47,6 +48,12 @@ final class BridgeModel: ObservableObject {
     private var tick = 0
 
     init() {
+        tunnelSetup = TunnelSetup(model: self)
+        // `--pane tunnel` opens the window on that pane.
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--pane"), index + 1 < args.count, let pane = Pane(rawValue: args[index + 1]) {
+            self.pane = pane
+        }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -105,7 +112,6 @@ final class BridgeModel: ObservableObject {
 
     func refreshTunnel() async {
         var status = TunnelStatus(checkedAt: Date())
-        status.cloudflaredRunning = Self.processRunning("cloudflared")
         if let base = settings.publicBase, let url = URL(string: "\(base)/healthz") {
             var request = URLRequest(url: url)
             request.timeoutInterval = 5
@@ -119,24 +125,9 @@ final class BridgeModel: ObservableObject {
                 status.detail = "\(base): \(error.localizedDescription)"
             }
         } else {
-            status.detail = "Set the public URL in Settings to check the tunnel end to end."
+            status.detail = "No public hostname yet: set one up in the Tunnel pane."
         }
         tunnel = status
-    }
-
-    private static func processRunning(_ name: String) -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        process.arguments = ["-x", name]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-            return process.terminationStatus == 0
-        } catch {
-            return false
-        }
     }
 
     // MARK: - Service actions

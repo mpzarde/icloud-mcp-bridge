@@ -1,9 +1,0 @@
-# Copy to ~/.cloudflared/config.yml and fill in your tunnel id and hostname.
-# See README.md, "Cloudflare Tunnel". Point it at the MCP port (8765), never the control port (8764).
-tunnel: <TUNNEL-UUID>
-credentials-file: /Users/<you>/.cloudflared/<TUNNEL-UUID>.json
-
-ingress:
-  - hostname: mcp.example.com
-    service: http://127.0.0.1:8765
-  - service: http_status:404

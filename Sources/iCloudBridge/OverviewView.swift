@@ -94,7 +94,7 @@ struct OverviewView: View {
         GroupBox("Connector") {
             VStack(alignment: .leading, spacing: 8) {
                 urlRow("Claude connector URL", model.connectorURL,
-                       placeholder: "Set your tunnel's public URL in Settings")
+                       placeholder: "Set up the tunnel in the Tunnel pane")
                 urlRow("Local endpoint", model.localEndpoint, placeholder: "Created on install")
                 Text("The URL contains the secret: treat it like a password. Add it in Claude as a custom connector, with OAuth left empty.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -153,17 +153,45 @@ struct OverviewView: View {
         GroupBox("Tunnel") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    StatusDot(color: model.tunnel.cloudflaredRunning ? .green : .gray)
-                    Text(model.tunnel.cloudflaredRunning ? "cloudflared is running" : "cloudflared isn't running on this Mac")
-                }
-                HStack(spacing: 8) {
-                    StatusDot(color: model.tunnel.publicReachable.map { $0 ? .green : .red } ?? .gray)
-                    Text(model.tunnel.detail).foregroundStyle(.secondary)
+                    let status = model.agent?.tunnel
+                    StatusDot(color: tunnelColor(status))
+                    Text(tunnelLine(status))
                     Spacer()
-                    Button("Check Now") { Task { await model.refreshTunnel() } }
+                    Button(model.settings.tunnel.hostname.isEmpty ? "Set Up Tunnel…" : "Tunnel Settings…") { model.pane = .tunnel }
+                }
+                if model.settings.publicBase != nil {
+                    HStack(spacing: 8) {
+                        StatusDot(color: model.tunnel.publicReachable.map { $0 ? .green : .red } ?? .gray)
+                        Text(model.tunnel.detail).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Check Now") { Task { await model.refreshTunnel() } }
+                    }
                 }
             }
             .padding(6)
+        }
+    }
+
+    private func tunnelColor(_ status: TunnelStatusInfo?) -> Color {
+        switch status?.state {
+        case .connected: return .green
+        case .starting: return .orange
+        case .error: return .red
+        default: return .gray
+        }
+    }
+
+    private func tunnelLine(_ status: TunnelStatusInfo?) -> String {
+        guard model.isRunning else { return "The service isn't running." }
+        switch status?.state {
+        case .connected: return "Connected to Cloudflare as \(status?.hostname ?? "") (\(status?.connections ?? 0) connections)"
+        case .starting: return "cloudflared is starting…"
+        case .error: return status?.lastError ?? "cloudflared isn't running"
+        default:
+            if model.settings.tunnel.hostname.isEmpty {
+                return model.settings.publicBase == nil ? "Not set up yet." : "Using a tunnel you run yourself."
+            }
+            return "Set up for \(model.settings.tunnel.hostname), but turned off."
         }
     }
 }
