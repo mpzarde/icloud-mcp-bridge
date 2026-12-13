@@ -8,7 +8,8 @@ enum Entry {
     static func main() {
         // Headless commands for scripts (uninstall.sh): run without UI and exit.
         let args = CommandLine.arguments
-        if args.contains("--unregister") || args.contains("--register") || args.contains("--service-status") {
+        if args.contains("--unregister") || args.contains("--register") || args.contains("--service-status")
+            || args.contains("--export") || args.contains("--import") {
             exit(Headless.run(args))
         }
         BridgeApp.main()
@@ -18,6 +19,9 @@ enum Entry {
 enum Headless {
     static func run(_ args: [String]) -> Int32 {
         let service = SMAppService.agent(plistName: Paths.agentPlistName)
+        if let i = args.firstIndex(of: "--export") ?? args.firstIndex(of: "--import") {
+            return migrate(args, at: i, service: service)
+        }
         if args.contains("--service-status") {
             print(service.status.label)
             return 0
@@ -43,6 +47,44 @@ enum Headless {
         }
         done.wait()
         return code
+    }
+
+    /// `--export FILE [--no-cert]` / `--import FILE [--no-tunnel]`. The password comes from
+    /// $ICLOUD_BRIDGE_MIGRATION_PASSWORD or is asked for on the terminal.
+    private static func migrate(_ args: [String], at index: Int, service: SMAppService) -> Int32 {
+        guard index + 1 < args.count else { print("usage: --export FILE | --import FILE"); return 2 }
+        let file = URL(fileURLWithPath: args[index + 1])
+        let password = ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_MIGRATION_PASSWORD"]
+            ?? String(cString: getpass("Password: "))
+        do {
+            if args[index] == "--export" {
+                let bundle = try MigrationBundle.collect(includeCert: !args.contains("--no-cert"))
+                let data = try bundle.sealed(password: password)
+                guard FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+                    throw ToolError("Couldn't write \(file.path)")
+                }
+                print("exported \(bundle.hostname.isEmpty ? "(no tunnel)" : bundle.hostname) to \(file.path)")
+            } else {
+                let data = try Data(contentsOf: file)
+                let bundle = try MigrationBundle.open(data, password: password)
+                let result = try bundle.install(runTunnel: !args.contains("--no-tunnel"))
+                print("imported from \(bundle.fromMac): \(bundle.hostname.isEmpty ? "(no tunnel)" : bundle.hostname)")
+                if let backup = result.backupDir { print("previous files saved in \(backup.path)") }
+                result.notes.forEach { print("note: \($0)") }
+                if service.status == .enabled {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+                    p.arguments = ["kickstart", "-k", "gui/\(getuid())/\(Paths.agentLabel)"]
+                    try? p.run()
+                    p.waitUntilExit()
+                    print("service restarted")
+                }
+            }
+            return 0
+        } catch {
+            print("error: \(error)")
+            return 1
+        }
     }
 }
 

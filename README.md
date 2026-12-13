@@ -145,6 +145,27 @@ If you already run cloudflared yourself, use "I run cloudflared myself" at the b
 
 If Bot Fight Mode or WAF rules block Claude's server-to-server requests (you'll see 403s), add a skip rule for the hostname.
 
+## Moving to another Mac
+
+To keep the same connector URL, use **Settings > Move to Another Mac**.
+
+**On the old Mac,** click **Export for Another Mac…**. Choose a password, then save the file. The file holds:
+* the token
+* `settings.json` (including which modules are on)
+* the tunnel's credentials
+* optionally, the Cloudflare sign-in (`cert.pem`)
+
+The file is encrypted with AES-256-GCM, using a key derived from the password with PBKDF2-SHA256 (600,000 rounds). By default, exporting also turns the tunnel off on the old Mac.
+
+**On the new Mac,** do these steps in order:
+1. Install the app and `cloudflared`.
+2. Click **Import…**, choose the file and enter the password. You see a summary first, then the app replaces the token and settings and restarts the service. The previous files are copied to `before-import-<date>/` in the support folder first.
+3. Grant the macOS permissions again with **Services > Request Access**. They are granted per Mac.
+
+Don't run the tunnel on both Macs at once; Cloudflare splits requests between them. Delete the export file once you've imported it.
+
+The same can be done from a terminal with `--export FILE [--no-cert]` and `--import FILE [--no-tunnel]` (the password comes from `$ICLOUD_BRIDGE_MIGRATION_PASSWORD`, or you are asked for it). Run these against the app's executable, `iCloud MCP Bridge.app/Contents/MacOS/iCloudBridge`.
+
 ## Development
 
 ```bash

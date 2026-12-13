@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import BridgeCore
 import SwiftUI
 
@@ -90,6 +91,8 @@ struct SettingsView: View {
     @State private var port = ""
     @State private var controlPort = ""
     @State private var confirmRotate = false
+    @State private var exportSheet = false
+    @State private var importFile: URL?
 
     var body: some View {
         Form {
@@ -110,6 +113,15 @@ struct SettingsView: View {
                     Button("Rotate Token…", role: .destructive) { confirmRotate = true }
                 }
             }
+            Section("Move to Another Mac") {
+                Text("Export the token, settings and tunnel credentials to one password-protected file, then import it on the other Mac. Claude keeps using the same connector URL.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("Import…") { chooseImport() }
+                    Button("Export for Another Mac…") { exportSheet = true }
+                }
+            }
             Section("Files") {
                 LabeledContent("Settings and tokens") {
                     Button("Show in Finder") { model.revealInFinder(Paths.settingsFile) }
@@ -121,11 +133,21 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear(perform: load)
+        .sheet(isPresented: $exportSheet) { ExportSheet() }
+        .sheet(item: $importFile) { ImportSheet(file: $0) }
         .confirmationDialog("Rotate the token?", isPresented: $confirmRotate) {
             Button("Rotate and Restart", role: .destructive) { model.rotateToken() }
         } message: {
             Text("Claude stops connecting until you paste the new connector URL.")
         }
+    }
+
+    private func chooseImport() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: MigrationBundle.fileExtension) ?? .data]
+        panel.allowsOtherFileTypes = true
+        panel.message = "Choose the file exported on the other Mac."
+        if panel.runModal() == .OK { importFile = panel.url }
     }
 
     private var portsValid: Bool {
@@ -143,5 +165,141 @@ struct SettingsView: View {
         model.settings.port = p
         model.settings.controlPort = c
         model.saveSettings(restart: true)
+    }
+}
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}
+
+struct ExportSheet: View {
+    @EnvironmentObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var password = ""
+    @State private var confirm = ""
+    @State private var includeCert = true
+    @State private var stopTunnel = true
+
+    private var hasTunnel: Bool { !model.settings.tunnel.id.isEmpty }
+    private var valid: Bool { password.count >= MigrationBundle.minimumPasswordLength && password == confirm }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Export for Another Mac").font(.title3.bold())
+            Text("The file holds the connector's token\(hasTunnel ? " and the tunnel's credentials" : ""): anyone who opens it can use the bridge\(hasTunnel ? " or run your tunnel" : ""). It's encrypted with the password; move it with AirDrop or a USB drive and delete it afterwards.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Form {
+                SecureField("Password", text: $password)
+                SecureField("Repeat password", text: $confirm)
+                if hasTunnel {
+                    Toggle("Include the Cloudflare sign-in (lets the other Mac change the hostname)", isOn: $includeCert)
+                        .disabled(!FileManager.default.fileExists(atPath: Cloudflared.certFile.path))
+                    Toggle("Turn off the tunnel on this Mac after exporting", isOn: $stopTunnel)
+                }
+            }
+            .formStyle(.grouped)
+            if !password.isEmpty && password.count < MigrationBundle.minimumPasswordLength {
+                Text("At least \(MigrationBundle.minimumPasswordLength) characters.").font(.caption).foregroundStyle(.orange)
+            } else if !confirm.isEmpty && password != confirm {
+                Text("The passwords don't match.").font(.caption).foregroundStyle(.orange)
+            }
+            if hasTunnel && stopTunnel {
+                Text("Claude can't reach the bridge between turning it off here and importing on the other Mac. If both Macs run the tunnel at once, Cloudflare splits requests between them.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Export…") { save() }.keyboardShortcut(.defaultAction).disabled(!valid)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        let mac = (Host.current().localizedName ?? "mac").replacingOccurrences(of: " ", with: "-")
+        panel.nameFieldStringValue = "icloud-mcp-bridge-\(mac).\(MigrationBundle.fileExtension)"
+        panel.allowedContentTypes = [UTType(filenameExtension: MigrationBundle.fileExtension) ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        model.exportForAnotherMac(to: url, password: password, includeCert: hasTunnel && includeCert, stopTunnelHere: hasTunnel && stopTunnel)
+        dismiss()
+    }
+}
+
+struct ImportSheet: View {
+    @EnvironmentObject var model: BridgeModel
+    @Environment(\.dismiss) private var dismiss
+    let file: URL
+    @State private var password = ""
+    @State private var bundle: MigrationBundle?
+    @State private var error: String?
+    @State private var opening = false
+    @State private var runTunnel = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Import from Another Mac").font(.title3.bold())
+            if let bundle {
+                summary(bundle)
+            } else {
+                Text(file.lastPathComponent).font(.callout).foregroundStyle(.secondary)
+                SecureField("Password", text: $password).onSubmit(open)
+                if let error { Text(error).font(.callout).foregroundStyle(.red) }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if let bundle {
+                    Button("Import and Restart") {
+                        model.importFromAnotherMac(bundle, runTunnel: runTunnel)
+                        dismiss()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Open") { open() }.keyboardShortcut(.defaultAction).disabled(password.isEmpty || opening)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    @ViewBuilder
+    private func summary(_ bundle: MigrationBundle) -> some View {
+        let tunnel = bundle.settings.tunnel
+        VStack(alignment: .leading, spacing: 6) {
+            LabeledContent("From", value: "\(bundle.fromMac), \(bundle.createdAt.formatted(date: .abbreviated, time: .shortened))")
+            LabeledContent("Connector", value: bundle.connectorURL.map(masked) ?? "token only (no public URL)")
+            LabeledContent("Tunnel", value: tunnel.id.isEmpty ? "none set up by the bridge" : "\(tunnel.name) → \(tunnel.hostname)")
+            let enabled = bundle.settings.modules.filter { $0.value.enabled }.keys.sorted()
+            if !enabled.isEmpty { LabeledContent("Services switched on", value: enabled.joined(separator: ", ")) }
+        }
+        .font(.callout)
+        Text("This replaces this Mac's token and settings (the current ones are kept in a backup folder). macOS permissions for Calendar, Reminders, Photos and files must be granted again on this Mac.")
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if !tunnel.id.isEmpty && bundle.tunnelCredentials != nil {
+            Toggle("Run the tunnel on this Mac now", isOn: $runTunnel)
+            Text("Make sure it's off on \(bundle.fromMac) first; if both run it, Cloudflare splits requests between them.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func open() {
+        opening = true
+        error = nil
+        let password = password, file = file
+        Task {
+            // Key derivation takes a moment; keep it off the main thread.
+            let result = await Task.detached { () -> Result<MigrationBundle, Error> in
+                Result { try MigrationBundle.open(try Data(contentsOf: file), password: password) }
+            }.value
+            opening = false
+            switch result {
+            case .success(let opened): bundle = opened
+            case .failure(let failure): error = (failure as? ToolError)?.description ?? failure.localizedDescription
+            }
+        }
     }
 }

@@ -1,7 +1,8 @@
 import Foundation
 
-public struct ToolError: Error, CustomStringConvertible {
+public struct ToolError: Error, CustomStringConvertible, LocalizedError {
     public let description: String
+    public var errorDescription: String? { description }
     public init(_ description: String) { self.description = description }
 }
 

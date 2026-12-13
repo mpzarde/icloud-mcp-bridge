@@ -268,6 +268,44 @@ final class BridgeModel: ObservableObject {
         }
     }
 
+    // MARK: - Move to another Mac
+
+    func exportForAnotherMac(to url: URL, password: String, includeCert: Bool, stopTunnelHere: Bool) {
+        perform(nil) {
+            let bundle = try MigrationBundle.collect(includeCert: includeCert)
+            let data = try bundle.sealed(password: password)
+            guard FileManager.default.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+                throw ToolError("Couldn't write \(url.path)")
+            }
+            if stopTunnelHere && self.settings.tunnel.enabled {
+                self.settings.tunnel.enabled = false
+                try self.settings.save()
+                if self.isRunning { _ = try await ControlClient(port: self.settings.controlPort).reload() }
+                self.message = "Exported. The tunnel is off on this Mac; import the file on the other Mac."
+            } else {
+                self.message = "Exported to \(url.lastPathComponent). Keep it private: it holds the connector's token."
+            }
+        }
+    }
+
+    func importFromAnotherMac(_ bundle: MigrationBundle, runTunnel: Bool) {
+        perform(nil) {
+            let result = try bundle.install(runTunnel: runTunnel)
+            self.settings = BridgeSettings.load()
+            self.tunnelSetup.hostname = self.settings.tunnel.hostname
+            if !self.settings.tunnel.name.isEmpty { self.tunnelSetup.tunnelName = self.settings.tunnel.name }
+            if self.isInstalled {
+                try self.service.restart()
+            } else {
+                try self.service.install()
+            }
+            var text = "Imported from \(bundle.fromMac). The connector URL is the same as before."
+            if !result.notes.isEmpty { text += " " + result.notes.joined(separator: " ") }
+            self.message = text
+            await self.tunnelSetup.refresh()
+        }
+    }
+
     func copy(_ text: String?, what: String) {
         guard let text else { return }
         NSPasteboard.general.clearContents()

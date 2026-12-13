@@ -76,6 +76,12 @@ public enum Tokens {
         return token
     }
 
+    /// Writes a token (0600), replacing any existing one.
+    public static func save(_ token: String, to url: URL) throws {
+        guard isValid(token) else { throw ToolError("not a valid token") }
+        try write(token, to: url)
+    }
+
     private static func write(_ token: String, to url: URL) throws {
         try Paths.ensureSupportDir()
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")

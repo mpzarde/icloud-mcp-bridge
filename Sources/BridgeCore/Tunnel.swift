@@ -221,14 +221,15 @@ public final class TunnelSupervisor: @unchecked Sendable {
         if !text.isEmpty { log("cloudflared: \(text)") }
     }
 
-    public func status() async -> TunnelStatusInfo {
+    private func snapshot() -> (config: (tunnel: TunnelSettings, host: String, port: UInt16)?, process: Process?,
+                                restarts: Int, lastError: String?, since: Date?) {
         lock.lock()
-        let config = running
-        let process = self.process
-        let restarts = self.restarts
-        let lastError = self.lastError
-        let since = startedAt
-        lock.unlock()
+        defer { lock.unlock() }
+        return (running, process, restarts, lastError, startedAt)
+    }
+
+    public func status() async -> TunnelStatusInfo {
+        let (config, process, restarts, lastError, since) = snapshot()
         guard let config else { return TunnelStatusInfo(state: .off, lastError: lastError) }
         var info = TunnelStatusInfo(state: .starting, hostname: config.tunnel.hostname, pid: process?.processIdentifier,
                                     restarts: restarts, lastError: lastError, since: since)
