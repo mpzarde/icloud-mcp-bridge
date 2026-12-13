@@ -1,6 +1,7 @@
 import BridgeCore
 import Foundation
 import SwiftMail
+import UniformTypeIdentifiers
 
 /// The Mail tools: IMAP reads and changes, drafts, and sending over SMTP.
 final class MailStore: @unchecked Sendable {
@@ -21,12 +22,20 @@ final class MailStore: @unchecked Sendable {
         let counts = args.bool("counts") ?? true
         let list: [[String: Any]] = try await client.withIMAP { server in
             let all = try await server.listMailboxes()
-            let special = (try? await server.listSpecialUseMailboxes()) ?? []
+            _ = try? await server.listSpecialUseMailboxes()
+            // One mailbox per role: the one SwiftMail resolves, which is where
+            // mail_move's trash/archive/junk and drafts/sent copies go. (iCloud
+            // can flag more than one, e.g. both "Trash" and "Deleted Messages".)
+            var roles: [String: String] = ["INBOX": "inbox"]
+            if let name = try? await server.sentFolder.name { roles[name] = "sent" }
+            if let name = try? await server.draftsFolder.name { roles[name] = "drafts" }
+            if let name = try? await Self.trashName(server) { roles[name] = "trash" }
+            if let name = try? await server.junkFolder.name { roles[name] = "junk" }
+            if let name = try? await server.archiveFolder.name { roles[name] = "archive" }
             var result: [[String: Any]] = []
             for box in all where box.isSelectable {
                 var entry: [String: Any] = ["name": box.name]
-                let attributes = special.first(where: { $0.name == box.name })?.attributes ?? box.attributes
-                if let role = Self.role(name: box.name, attributes: attributes) { entry["role"] = role }
+                if let role = roles[box.name] ?? (box.name.uppercased() == "INBOX" ? "inbox" : nil) { entry["role"] = role }
                 if counts, let status = try? await server.mailboxStatus(box.name) {
                     entry["messages"] = status.messageCount ?? 0
                     entry["unread"] = status.unseenCount ?? 0
@@ -38,14 +47,14 @@ final class MailStore: @unchecked Sendable {
         return ["mailboxes": list]
     }
 
-    static func role(name: String, attributes: Mailbox.Info.Attributes) -> String? {
-        if name.uppercased() == "INBOX" || attributes.contains(.inbox) { return "inbox" }
-        if attributes.contains(.sent) { return "sent" }
-        if attributes.contains(.drafts) { return "drafts" }
-        if attributes.contains(.trash) { return "trash" }
-        if attributes.contains(.junk) { return "junk" }
-        if attributes.contains(.archive) { return "archive" }
-        return nil
+    /// iCloud's trash is "Deleted Messages" (what Apple's Mail apps use). An
+    /// account can also have a "Trash" folder from another client, flagged as
+    /// trash too, which SwiftMail may pick; prefer Apple's.
+    static func trashName(_ server: IMAPServer) async throws -> String {
+        if let boxes = try? await server.listMailboxes(), boxes.contains(where: { $0.name == "Deleted Messages" }) {
+            return "Deleted Messages"
+        }
+        return try await server.trashFolder.name
     }
 
     // MARK: - Search
@@ -153,7 +162,7 @@ final class MailStore: @unchecked Sendable {
                 result["body"] = body
             }
             result["attachments"] = message.attachments.map { part -> [String: Any] in
-                var entry: [String: Any] = ["part": part.section.description, "mime_type": part.contentType]
+                var entry: [String: Any] = ["part": part.section.description, "mime_type": part.mimeType]
                 entry["filename"] = part.suggestedFilename
                 if let size = part.size { entry["size"] = size }
                 return entry
@@ -193,7 +202,7 @@ final class MailStore: @unchecked Sendable {
                 throw ToolError("That attachment is \(data.count / 1_000_000) MB, over the \(Self.attachmentLimit / 1_000_000) MB limit.")
             }
             let filename = part.suggestedFilename
-            let mime = part.contentType.lowercased()
+            let mime = part.mimeType
             let uri = "imap:///\(mailbox.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? mailbox)/\(uid.value)/\(section)"
             var resource: [String: Any] = ["uri": uri, "mimeType": mime]
             if mime.hasPrefix("text/"), let text = filled.textContent {
@@ -232,7 +241,7 @@ final class MailStore: @unchecked Sendable {
             _ = try await server.selectMailbox(mailbox)
             let name: String
             switch target.lowercased() {
-            case "trash": name = try await server.trashFolder.name
+            case "trash": name = try await Self.trashName(server)
             case "archive": name = try await server.archiveFolder.name
             case "junk", "spam": name = try await server.junkFolder.name
             case "inbox": name = "INBOX"
@@ -401,5 +410,17 @@ private extension MessagePart {
     var suggestedFilename: String {
         if let name = nonEmpty(filename) { return name }
         return "part-\(section.description)"
+    }
+
+    /// The content type without parameters; for a generic type
+    /// (application/octet-stream), the type the file extension implies.
+    var mimeType: String {
+        let base = contentType.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+        if base.isEmpty || base == "application/octet-stream",
+           let ext = filename.map({ ($0 as NSString).pathExtension }), !ext.isEmpty,
+           let inferred = UTType(filenameExtension: ext)?.preferredMIMEType {
+            return inferred
+        }
+        return base.isEmpty ? "application/octet-stream" : base
     }
 }
