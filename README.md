@@ -33,7 +33,6 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
 | iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`), PDFKit, ImageIO | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
-
 | Photos (**off by default**) | `photos_search`, `photos_get`, `photos_contact_sheet`, `photos_albums`, `photos_stats`, `photos_create_album`, `photos_add_to_album`, `photos_set_favorite`, `photos_export` | PhotoKit, CoreLocation (geocoding), ImageIO | Photos permission and library size; shared albums count as the iCloud signal, since no public API reports whether iCloud Photos is on |
 
 ### Photos
@@ -46,6 +45,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 
 ### iCloud Drive
 
+* **iCloud Drive must be on for this Mac.** macOS creates `~/Library/Mobile Documents` the first time iCloud Drive is turned on, so until then the module reports "iCloud Drive isn't set up on this Mac". Turn on System Settings > [your name] > iCloud > iCloud Drive > **Sync this Mac**, wait for iCloud Drive to appear in Finder, then restart the service. The module's **Open iCloud Settings…** button goes straight to that pane.
 * **Scope:** only `~/Library/Mobile Documents/com~apple~CloudDocs`, the folder Finder calls iCloud Drive. Paths are relative to it, such as `Documents/Notes.txt`. `..`, symlinks and absolute paths that lead outside it are refused.
 * **Cloud-only files:** listings show each item as `local`, `cloud-only` or `downloading`. `drive_read` downloads a cloud-only file first, using a coordinated read with a 2-minute timeout. `drive_download` fetches ahead of time, and `drive_evict` removes the local copy.
 * **Reading:** what `drive_read` returns depends on the file:
@@ -62,11 +62,15 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
   * **iCloud Drive excluded.** It, your Library or your home folder is listed in System Settings > Spotlight > Search Privacy. Remove it from the list.
   * **A damaged or unfinished index.** Wait for indexing to finish, or rebuild with `sudo mdutil -E /`.
 * **Changes are off by default.** When allowed, `drive_trash` moves items to Recently Deleted, where they can be recovered for 30 days. There's no permanent delete, and `drive_move` with `overwrite` sends the replaced file to Recently Deleted.
-* **Permission:** reading iCloud Drive may show a macOS prompt the first time. If it was denied, allow the app in System Settings > Privacy & Security > Files & Folders.
+* **Permission:** reading iCloud Drive may show a macOS prompt the first time. If it was denied, allow the app in System Settings > Privacy & Security > Files & Folders. The app only appears in that list after it has asked, and it can't be added by hand, so it won't be there while iCloud Drive is still off.
+
+Each module's button opens the settings pane that fixes its current problem: **Open iCloud Settings…** when iCloud Drive is off, **Open Spotlight Settings…** when Spotlight isn't indexing it, and **Open Privacy Settings…** when a permission is missing.
 
 When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay. A module whose health check reports `blocking` (something on the Mac must be fixed first) is withheld the same way until a later check passes; the agent checks every 60 seconds and whenever the app asks for status. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
 
 Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`, in the Mac's time zone), or as a bare date. Calendars and lists can be referenced by id or by an exact name, as long as the name is unique.
+
+**A calendar is missing?** `list_calendars` shows every calendar the Mac's calendar system can see, with its account (iCloud, Exchange, Google, subscribed…). If a whole account isn't there, it isn't added under System Settings > Internet Accounts, or its Calendars switch is off. If the account is there but a calendar isn't, the provider isn't sending it to the Mac; for example, shared Google calendars must also be ticked in Google's calendar sync settings. The bridge can't read the Internet Accounts list itself: macOS protects it behind Full Disk Access, which this service deliberately doesn't ask for.
 
 ### Adding a service
 
@@ -85,7 +89,7 @@ Planned: Vision features for Photos (text recognition, image classification, "mo
 
 ## Requirements
 
-* macOS 14 or later, and Xcode (Swift 6 toolchain).
+* macOS 14 or later, and Xcode (Swift 6 toolchain). The Command Line Tools alone aren't enough: they lack the SwiftUI macro plugins, so the app fails to build (the agent still builds). After installing Xcode, select it with `sudo xcode-select -s /Applications/Xcode.app`.
 * A signing certificate, so permissions survive rebuilds. The build script reads `CODESIGN_IDENTITY` from `.env`; see `.env.example`.
 * `cloudflared` and a domain on Cloudflare, for remote access.
 
@@ -161,6 +165,7 @@ The file is encrypted with AES-256-GCM, using a key derived from the password wi
 1. Install the app and `cloudflared`.
 2. Click **Import…**, choose the file and enter the password. You see a summary first, then the app replaces the token and settings and restarts the service. The previous files are copied to `before-import-<date>/` in the support folder first.
 3. Grant the macOS permissions again with **Services > Request Access**. They are granted per Mac.
+4. Check that iCloud Drive is on for the new Mac (System Settings > [your name] > iCloud > iCloud Drive > Sync this Mac). The export carries the bridge's settings, not the Mac's iCloud settings.
 
 Don't run the tunnel on both Macs at once; Cloudflare splits requests between them. Delete the export file once you've imported it.
 
