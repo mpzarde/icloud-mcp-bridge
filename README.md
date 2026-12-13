@@ -2,7 +2,7 @@
 
 A Mac app that exposes your **iCloud data**, as synced to that Mac, to Claude as an MCP server. Claude (for example as a custom connector) reaches it over **Streamable HTTP** through a **Cloudflare Tunnel**.
 
-The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach.
+The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach. FileManager and Spotlight give it **iCloud Drive**, including files that are only in the cloud.
 
 ```
 Claude ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared ──▶ 127.0.0.1:8765  bridge-agent ──EventKit──▶ Calendar / Reminders
@@ -32,8 +32,29 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | System (always on) | `get_current_time`, `bridge_status` | — | — |
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
+| iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`), PDFKit, ImageIO | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
 
-When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
+### iCloud Drive
+
+* **Scope:** only `~/Library/Mobile Documents/com~apple~CloudDocs`, the folder Finder calls iCloud Drive. Paths are relative to it, such as `Documents/Notes.txt`. `..`, symlinks and absolute paths that lead outside it are refused.
+* **Cloud-only files:** listings show each item as `local`, `cloud-only` or `downloading`. `drive_read` downloads a cloud-only file first, using a coordinated read with a 2-minute timeout. `drive_download` fetches ahead of time, and `drive_evict` removes the local copy.
+* **Reading:** what `drive_read` returns depends on the file:
+  * text: as text
+  * PDFs: extracted text (PDFKit)
+  * RTF, DOCX, DOC and ODT: plain text
+  * images, including HEIC: a JPEG Claude can see, at most 1568 px
+  * anything else: base64, with `as: "base64"`
+
+  Long content is returned in pages, using `offset` and `next_offset`.
+* **Search:** `drive_search` uses Spotlight, the same index Finder uses. It covers cloud-only files and can search inside documents (`content`).
+* **Spotlight is required.** The health check samples up to 8 existing iCloud Drive items, all unchanged for at least 15 minutes, and confirms Spotlight returns them. If it returns none, the module is **blocked**: its tools are withheld from Claude, and the app and `bridge_status` say why and how to fix it. Your on/off setting is kept. The agent checks again every minute and unblocks the module once Spotlight finds the files. The causes it covers:
+  * **Indexing turned off** for the volume, as `mdutil -s` reports it. Fix: `sudo mdutil -i on /`
+  * **iCloud Drive excluded.** It, your Library or your home folder is listed in System Settings > Spotlight > Search Privacy. Remove it from the list.
+  * **A damaged or unfinished index.** Wait for indexing to finish, or rebuild with `sudo mdutil -E /`.
+* **Changes are off by default.** When allowed, `drive_trash` moves items to Recently Deleted, where they can be recovered for 30 days. There's no permanent delete, and `drive_move` with `overwrite` sends the replaced file to Recently Deleted.
+* **Permission:** reading iCloud Drive may show a macOS prompt the first time. If it was denied, allow the app in System Settings > Privacy & Security > Files & Folders.
+
+When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay. A module whose health check reports `blocking` (something on the Mac must be fixed first) is withheld the same way until a later check passes; the agent checks every 60 seconds and whenever the app asks for status. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
 
 Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`, in the Mac's time zone), or as a bare date. Calendars and lists can be referenced by id or by an exact name, as long as the name is unique.
 
@@ -50,7 +71,7 @@ Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`
 
 The app picks the new service up automatically. Tool names must be unique across modules, and the agent checks this at startup.
 
-Planned: iCloud Drive (`FileManager`/`NSFileCoordinator`, limited to the iCloud Drive folder), Photos (PhotoKit) and Mail. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
+Planned: Photos (PhotoKit), and apps' iCloud folders (Pages, Numbers…, kept in `~/Library/Mobile Documents/<app>`). Mail is still open. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
 
 ## Requirements
 
@@ -70,7 +91,7 @@ This builds, signs, copies the app to `/Applications` and opens it. Then, in the
 2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
 3. **Settings > Public URL:** enter your tunnel hostname. Then **Overview > Copy** the connector URL.
 
-Re-running `build-app.sh --install` after changes replaces the app and restarts a running agent with the new build.
+Re-running `build-app.sh --install` after changes replaces the app. macOS drops an `SMAppService` registration when its app is deleted, so the script registers the service again and starts the new build.
 
 ### Upgrading from master-mcp
 
@@ -115,11 +136,12 @@ swift build
 ./scripts/smoke-test.sh http://127.0.0.1:18765
 ```
 
-Run from Terminal, macOS checks the permissions against Terminal, not against the app.
+Run from Terminal, macOS checks the permissions against Terminal, not against the app. To test without touching real data, use `--settings /path/dev-settings.json` and `ICLOUD_BRIDGE_DRIVE_ROOT=/some/folder`, which stands in for iCloud Drive.
 
 ```
 Sources/BridgeCore/       HTTP server, MCP (JSON-RPC), BridgeModule + registry, settings, tokens, control API, activity log
 Sources/EventKitModules/  EventKitStore, CalendarModule, RemindersModule
+Sources/DriveModule/      DriveModule (tool schemas), DriveStore (paths, read/write, Spotlight search, health)
 Sources/bridge-agent/     agent entry point: wires modules, servers, SIGTERM
 Sources/iCloudBridge/     SwiftUI app: ServiceController (SMAppService/launchctl), ControlClient, views
 packaging/                Info.plist, agent.plist (bundled LaunchAgent), cloudflared example

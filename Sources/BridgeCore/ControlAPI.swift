@@ -49,6 +49,7 @@ public final class ControlAPI: @unchecked Sendable {
         case ("POST", ["reload"]):
             let settings = reload()
             registry.update(settings)
+            await registry.refreshHealth()
             log("settings reloaded: \(registry.modules.map { "\($0.id)=\(registry.settings(for: $0).enabled ? "on" : "off")" }.joined(separator: " "))")
             return .encoded(await status())
 
@@ -56,6 +57,7 @@ public final class ControlAPI: @unchecked Sendable {
             guard let module = registry.module(id: p[1]) else { return .text("No module \(p[1])", status: 404) }
             log("requesting access for \(module.id)")
             let health = await module.requestAccess()
+            registry.record(health, for: module)
             log("\(module.id): \(health.summary)")
             return .encoded(health)
 
@@ -73,11 +75,13 @@ public final class ControlAPI: @unchecked Sendable {
         var modules: [ModuleStatus] = []
         for module in registry.modules {
             let s = registry.settings(for: module)
+            let health = await module.health()
+            if s.enabled { registry.record(health, for: module) }
             modules.append(ModuleStatus(
                 id: module.id, displayName: module.displayName, summary: module.summary, symbolName: module.symbolName,
                 isCore: module.isCore, enabled: s.enabled, allowWrites: s.allowWrites,
                 tools: module.tools.map(\.name), writeTools: module.tools.filter(\.isWrite).map(\.name),
-                privacySettingsURL: module.privacySettingsURL, health: await module.health()
+                privacySettingsURL: module.privacySettingsURL, health: health
             ))
         }
         return AgentStatus(version: BridgeInfo.version, pid: ProcessInfo.processInfo.processIdentifier,

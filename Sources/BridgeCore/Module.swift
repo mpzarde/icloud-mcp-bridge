@@ -38,11 +38,15 @@ public struct ModuleHealth: Codable, Equatable, Sendable {
     public var canRequestAccess: Bool
     /// Whether an iCloud account was seen through this service. nil = not applicable / unknown.
     public var iCloudConnected: Bool?
+    /// True when the module can't work correctly until the user fixes something:
+    /// its tools are then withheld from Claude (the user's on/off setting is kept).
+    public var blocking: Bool
     public var details: [String]
 
     public init(state: State, summary: String, permission: String? = nil, canRequestAccess: Bool = false,
-                iCloudConnected: Bool? = nil, details: [String] = []) {
+                iCloudConnected: Bool? = nil, blocking: Bool = false, details: [String] = []) {
         self.state = state
+        self.blocking = blocking
         self.summary = summary
         self.permission = permission
         self.canRequestAccess = canRequestAccess
@@ -91,6 +95,8 @@ public extension BridgeModule {
 public final class ModuleRegistry: @unchecked Sendable {
     public let modules: [BridgeModule]
     private var settings: BridgeSettings
+    /// Module id -> why it's blocked (from its last health check).
+    private var blocked: [String: String] = [:]
     private let lock = NSLock()
 
     public init(modules: [BridgeModule], settings: BridgeSettings) {
@@ -125,9 +131,34 @@ public final class ModuleRegistry: @unchecked Sendable {
 
     public func module(id: String) -> BridgeModule? { modules.first { $0.id == id } }
 
+    public func blockedReason(_ module: BridgeModule) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return blocked[module.id]
+    }
+
+    /// Records a module's latest health; a blocking result withholds its tools.
+    public func record(_ health: ModuleHealth, for module: BridgeModule) {
+        let reason = health.blocking ? ([health.summary + "."] + health.details).joined(separator: " ") : nil
+        lock.lock()
+        let changed = blocked[module.id] != reason
+        blocked[module.id] = reason
+        lock.unlock()
+        if changed {
+            log(reason.map { "\(module.id) blocked: \($0)" } ?? "\(module.id) unblocked")
+        }
+    }
+
+    /// Runs every enabled module's health check and records the results.
+    public func refreshHealth() async {
+        for module in modules where settings(for: module).enabled {
+            record(await module.health(), for: module)
+        }
+    }
+
     private func isExposed(_ tool: ToolSpec, in module: BridgeModule) -> Bool {
         let s = settings(for: module)
-        return s.enabled && (s.allowWrites || !tool.isWrite)
+        return s.enabled && blockedReason(module) == nil && (s.allowWrites || !tool.isWrite)
     }
 
     public func toolDefinitions() -> [[String: Any]] {
@@ -146,6 +177,9 @@ public final class ModuleRegistry: @unchecked Sendable {
             guard let tool = module.tools.first(where: { $0.name == name }) else { continue }
             if isExposed(tool, in: module) { return .found(module, tool) }
             let s = settings(for: module)
+            if s.enabled, let reason = blockedReason(module) {
+                return .unavailable("\(module.displayName) is unavailable until this is fixed on the Mac: \(reason)")
+            }
             return .unavailable(s.enabled
                 ? "\(name) changes data, and changes are turned off for \(module.displayName) in \(BridgeInfo.name)."
                 : "The \(module.displayName) module is turned off in \(BridgeInfo.name).")
@@ -154,8 +188,19 @@ public final class ModuleRegistry: @unchecked Sendable {
     }
 
     public func instructions() -> String {
-        let parts = modules.filter { settings(for: $0).enabled }.map(\.instructions).filter { !$0.isEmpty }
+        let parts = modules.filter { settings(for: $0).enabled && blockedReason($0) == nil }.map(\.instructions).filter { !$0.isEmpty }
         return (["Bridge to the owner's Mac and the iCloud data synced to it. Times without an offset are in the Mac's time zone."] + parts)
             .joined(separator: " ")
+    }
+}
+
+/// Extra MCP content blocks (e.g. images) a tool can return alongside its JSON.
+/// Put an array of blocks under `MCPContent.key` in the tool's output; the
+/// server sends them as content and leaves them out of structuredContent.
+public enum MCPContent {
+    public static let key = "_mcp_content"
+
+    public static func image(base64: String, mimeType: String) -> [String: Any] {
+        ["type": "image", "data": base64, "mimeType": mimeType]
     }
 }

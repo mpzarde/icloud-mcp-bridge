@@ -41,6 +41,11 @@ struct ModuleRow: View {
                         StatusDot(color: module.health.state.color)
                         Text(module.health.summary).font(.callout)
                     }
+                    if module.enabled && module.health.blocking {
+                        Label("Withheld from Claude until this is fixed", systemImage: "nosign")
+                            .font(.callout.bold())
+                            .foregroundStyle(.red)
+                    }
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
@@ -84,7 +89,7 @@ struct ModuleRow: View {
             }
             .padding(.leading, 44)
 
-            if expanded {
+            if expanded || (module.enabled && module.health.blocking) {
                 VStack(alignment: .leading, spacing: 4) {
                     if let permission = module.health.permission {
                         Text("Permission: \(permission)")

@@ -55,6 +55,10 @@ public final class SystemModule: BridgeModule, @unchecked Sendable {
                 let health = await module.health()
                 entry["state"] = health.state.rawValue
                 entry["summary"] = health.summary
+                if health.blocking {
+                    entry["available"] = false
+                    entry["fix"] = health.details
+                }
                 if let connected = health.iCloudConnected { entry["icloud_connected"] = connected }
             }
             services.append(entry)

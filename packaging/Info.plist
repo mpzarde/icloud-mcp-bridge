@@ -34,5 +34,13 @@
     <string>iCloud MCP Bridge lets Claude read and edit your reminders.</string>
     <key>NSRemindersUsageDescription</key>
     <string>iCloud MCP Bridge lets Claude read and edit your reminders.</string>
+    <key>NSFileProviderDomainUsageDescription</key>
+    <string>iCloud MCP Bridge lets Claude read (and, if you allow changes, edit) files in your iCloud Drive.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>iCloud MCP Bridge lets Claude read files in Documents when it syncs with iCloud Drive.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>iCloud MCP Bridge lets Claude read files on the Desktop when it syncs with iCloud Drive.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>iCloud MCP Bridge lets Claude read files in Downloads when it syncs with iCloud Drive.</string>
 </dict>
 </plist>

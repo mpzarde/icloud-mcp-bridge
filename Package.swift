@@ -3,6 +3,7 @@ import PackageDescription
 
 // BridgeCore     HTTP, MCP, module protocol, settings, control API (no Apple-service deps)
 // EventKitModules Calendar + Reminders modules (EventKit)
+// DriveModule    iCloud Drive files (FileManager, NSFileCoordinator)
 // bridge-agent   the MCP server, run by launchd from inside the app bundle
 // iCloudBridge   the SwiftUI menu-bar app that installs and manages the agent
 let package = Package(
@@ -18,9 +19,14 @@ let package = Package(
             dependencies: ["BridgeCore"],
             linkerSettings: [.linkedFramework("EventKit")]
         ),
+        .target(
+            name: "DriveModule",
+            dependencies: ["BridgeCore"],
+            linkerSettings: [.linkedFramework("PDFKit"), .linkedFramework("AppKit")]
+        ),
         .executableTarget(
             name: "bridge-agent",
-            dependencies: ["BridgeCore", "EventKitModules"]
+            dependencies: ["BridgeCore", "EventKitModules", "DriveModule"]
         ),
         .executableTarget(
             name: "iCloudBridge",

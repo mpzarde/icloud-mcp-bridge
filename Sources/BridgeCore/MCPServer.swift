@@ -131,9 +131,11 @@ public final class MCPServer: @unchecked Sendable {
                 let args = Args(params["arguments"] as? [String: Any] ?? [:])
                 let started = Date()
                 do {
-                    let output = try await module.call(name, args)
+                    var output = try await module.call(name, args)
                     log("tool \(name) ok in \(Int(Date().timeIntervalSince(started) * 1000))ms (\(context.remote))")
-                    return ["content": [["type": "text", "text": jsonString(output)]], "structuredContent": output, "isError": false]
+                    let extra = output.removeValue(forKey: MCPContent.key) as? [[String: Any]] ?? []
+                    let content: [[String: Any]] = extra + [["type": "text", "text": jsonString(output)]]
+                    return ["content": content, "structuredContent": output, "isError": false]
                 } catch {
                     let text = (error as? ToolError)?.description ?? error.localizedDescription
                     log("tool \(name) failed: \(text)")

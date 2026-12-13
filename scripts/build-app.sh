@@ -105,19 +105,26 @@ if [ "${1:-}" = "--install" ]; then
   fi
 
   echo "==> Installing to $INSTALL_DIR"
-  WAS_RUNNING=0
-  if launchctl print "$GUI/$AGENT_LABEL" 2>/dev/null | grep -q "pid = "; then
-    WAS_RUNNING=1
+  INSTALLED="$INSTALL_DIR/$NAME.app/Contents/MacOS/$APP_BIN"
+  # Deleting the app makes macOS drop its SMAppService registration, so note
+  # whether the service was installed and register it again afterwards.
+  WAS_REGISTERED=0
+  if [ -x "$INSTALLED" ] && [ "$("$INSTALLED" --service-status 2>/dev/null)" = "Installed" ]; then
+    WAS_REGISTERED=1
     launchctl kill SIGTERM "$GUI/$AGENT_LABEL" 2>/dev/null || true
   fi
   pkill -x "$APP_BIN" 2>/dev/null || true
   sleep 0.5
   rm -rf "$INSTALL_DIR/$NAME.app"
   cp -R "$APP" "$INSTALL_DIR/"
-  if [ "$WAS_RUNNING" = 1 ]; then
+  if [ "$WAS_REGISTERED" = 1 ]; then
+    "$INSTALLED" --register >/dev/null 2>&1 || true
+    sleep 1
     launchctl kickstart "$GUI/$AGENT_LABEL" 2>/dev/null || true
-    echo "    restarted the agent with the new build"
+    echo "    service re-registered and running the new build"
   fi
   open "$INSTALL_DIR/$NAME.app"
-  echo "    opened; use Install Service in the window (first time), then look for the cloud in the menu bar"
+  if [ "$WAS_REGISTERED" = 0 ]; then
+    echo "    opened; use Install Service in the window (first time), then look for the cloud in the menu bar"
+  fi
 fi

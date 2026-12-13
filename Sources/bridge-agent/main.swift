@@ -1,4 +1,5 @@
 import BridgeCore
+import DriveModule
 import EventKitModules
 import Foundation
 
@@ -8,15 +9,18 @@ import Foundation
 setvbuf(stdout, nil, _IOLBF, 0)
 
 let usage = """
-usage: bridge-agent [serve|help] [--host 127.0.0.1] [--port 8765] [--control-port 8764]
+usage: bridge-agent [serve|help] [--host 127.0.0.1] [--port 8765] [--control-port 8764] [--settings FILE]
 
   serve   (default) run the MCP server and the local control API
 
 Settings come from ~/Library/Application Support/icloud-mcp-bridge/settings.json;
 flags override them for this run. ICLOUD_BRIDGE_TOKEN overrides the token file.
+For development: --settings uses another settings file, ICLOUD_BRIDGE_DRIVE_ROOT
+another folder in place of iCloud Drive.
 Logs: ~/Library/Logs/icloud-mcp-bridge.log
 """
 
+var settingsFile = Paths.settingsFile
 var settings = BridgeSettings.load()
 var arguments = CommandLine.arguments.dropFirst().makeIterator()
 var command = "serve"
@@ -40,8 +44,20 @@ while let arg = arguments.next() {
     case "--control-port":
         guard let value = arguments.next().flatMap(UInt16.init) else { fail("--control-port needs a port number") }
         settings.controlPort = value
+    case "--settings":
+        guard let value = arguments.next() else { fail("--settings needs a file") }
+        settingsFile = URL(fileURLWithPath: value)
     default: fail("unknown argument: \(arg)")
     }
+}
+
+// Re-read with the chosen file, then re-apply the flags.
+if settingsFile != Paths.settingsFile {
+    let flags = settings
+    settings = BridgeSettings.load(from: settingsFile)
+    if CommandLine.arguments.contains("--host") { settings.host = flags.host }
+    if CommandLine.arguments.contains("--port") { settings.port = flags.port }
+    if CommandLine.arguments.contains("--control-port") { settings.controlPort = flags.controlPort }
 }
 
 if command == "help" {
@@ -74,6 +90,7 @@ let registry = ModuleRegistry(
         system,
         CalendarModule(store: eventKit),
         RemindersModule(store: eventKit),
+        DriveModule(root: ProcessInfo.processInfo.environment["ICLOUD_BRIDGE_DRIVE_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) }),
     ],
     settings: settings
 )
@@ -83,7 +100,7 @@ let activity = ActivityLog()
 let mcp = MCPServer(token: token, registry: registry, activity: activity)
 let control = ControlAPI(token: controlToken, registry: registry, activity: activity,
                          host: settings.host, port: settings.port) {
-    var fresh = BridgeSettings.load()
+    var fresh = BridgeSettings.load(from: settingsFile)
     // Ports and host only change on restart; keep what this process is bound to.
     fresh.host = overrides.host
     fresh.port = overrides.port
@@ -118,7 +135,14 @@ servers.forEach { $0.start() }
 Task {
     for module in registry.modules where registry.settings(for: module).enabled {
         let health = await module.requestAccess()
+        registry.record(health, for: module)
         log("\(module.id): \(health.summary)")
+    }
+    // Keep checking, so a module blocked by something on the Mac (permission
+    // revoked, Spotlight turned off...) is withheld, and comes back once fixed.
+    while true {
+        try? await Task.sleep(for: .seconds(60))
+        await registry.refreshHealth()
     }
 }
 

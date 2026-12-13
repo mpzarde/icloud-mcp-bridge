@@ -132,7 +132,8 @@ struct OverviewView: View {
                             Text(module.displayName).frame(width: 110, alignment: .leading)
                             if module.enabled {
                                 StatusDot(color: module.health.state.color)
-                                Text(module.health.summary).foregroundStyle(.secondary)
+                                Text(module.health.summary + (module.health.blocking ? " · withheld from Claude" : ""))
+                                    .foregroundStyle(module.health.blocking ? .red : .secondary)
                             } else {
                                 StatusDot(color: .gray)
                                 Text("Off").foregroundStyle(.secondary)
