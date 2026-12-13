@@ -1,28 +1,63 @@
+import BridgeCore
 import EventKit
 import Foundation
 
 /// All EventKit access goes through this actor so the single EKEventStore is
 /// never used from two threads at once.
-actor EventKitStore {
+public actor EventKitStore {
     private let store = EKEventStore()
+
+    public init() {}
 
     // MARK: - Permissions
 
-    func requestAccess() async -> (events: Bool, reminders: Bool) {
-        var events = EKEventStore.authorizationStatus(for: .event) == .fullAccess
-        var reminders = EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
-        if !events {
-            do { events = try await store.requestFullAccessToEvents() } catch { log("calendar access error: \(error.localizedDescription)") }
+    /// Asks for full access (shows the macOS prompt the first time). Returns whether it's granted.
+    public func requestAccess(_ entity: EKEntityType) async -> Bool {
+        if EKEventStore.authorizationStatus(for: entity) == .fullAccess { return true }
+        do {
+            return entity == .event
+                ? try await store.requestFullAccessToEvents()
+                : try await store.requestFullAccessToReminders()
+        } catch {
+            log("\(entity == .event ? "calendar" : "reminders") access error: \(error.localizedDescription)")
+            return false
         }
-        if !reminders {
-            do { reminders = try await store.requestFullAccessToReminders() } catch { log("reminders access error: \(error.localizedDescription)") }
-        }
-        return (events, reminders)
     }
 
-    static func statusSummary() -> String {
-        "calendars: \(statusName(EKEventStore.authorizationStatus(for: .event)))\n"
-            + "reminders: \(statusName(EKEventStore.authorizationStatus(for: .reminder)))"
+    /// Permission, plus whether an iCloud account shows up among the Mac's
+    /// calendar sources. That's the "connected to iCloud" signal: EventKit sees
+    /// iCloud only when the Mac is signed in and Calendars/Reminders sync is on.
+    public func health(_ entity: EKEntityType) -> ModuleHealth {
+        let what = entity == .event ? "Calendars" : "Reminders"
+        let noun = entity == .event ? "calendars" : "lists"
+        let status = EKEventStore.authorizationStatus(for: entity)
+        let permission = Self.statusName(status)
+        guard status == .fullAccess else {
+            let fix = status == .notDetermined
+                ? "Click Request Access to show the macOS prompt."
+                : "Turn on iCloud MCP Bridge in System Settings > Privacy & Security > \(what)."
+            return ModuleHealth(state: status == .notDetermined ? .warning : .error,
+                                summary: "\(what) access: \(permission)", permission: permission,
+                                canRequestAccess: status == .notDetermined, details: [fix])
+        }
+        store.refreshSourcesIfNecessary()
+        let calendars = store.calendars(for: entity)
+        var byAccount: [String: Int] = [:]
+        for calendar in calendars { byAccount[calendar.source?.title ?? "Other", default: 0] += 1 }
+        let iCloud = calendars.filter { Self.isICloud($0.source) }
+        var details = byAccount.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value) \(noun)" }
+        if iCloud.isEmpty {
+            details.insert("No iCloud account found. Check System Settings > Apple Account > iCloud, and that \(what) sync is on.", at: 0)
+            return ModuleHealth(state: .warning, summary: "Full access · no iCloud account", permission: permission,
+                                iCloudConnected: false, details: details)
+        }
+        return ModuleHealth(state: .ok, summary: "Full access · iCloud connected (\(iCloud.count) \(noun))",
+                            permission: permission, iCloudConnected: true, details: details)
+    }
+
+    private static func isICloud(_ source: EKSource?) -> Bool {
+        guard let source, source.sourceType == .calDAV else { return false }
+        return source.title.localizedCaseInsensitiveContains("icloud")
     }
 
     private static func statusName(_ status: EKAuthorizationStatus) -> String {
@@ -40,14 +75,14 @@ actor EventKitStore {
         let status = EKEventStore.authorizationStatus(for: entity)
         guard status == .fullAccess else {
             let what = entity == .event ? "Calendars" : "Reminders"
-            throw ToolError("\(what) access is \(Self.statusName(status)). On the Mac run `open ~/Applications/MasterMCP.app --args authorize`, or turn on MasterMCP in System Settings > Privacy & Security > \(what).")
+            throw ToolError("\(what) access is \(Self.statusName(status)). On the Mac, open iCloud MCP Bridge > Modules to grant it, or turn it on in System Settings > Privacy & Security > \(what).")
         }
         store.refreshSourcesIfNecessary()
     }
 
     // MARK: - Calendars and lists
 
-    func listCalendars(_ entity: EKEntityType) throws -> [String: Any] {
+    public func listCalendars(_ entity: EKEntityType) throws -> [String: Any] {
         try ensure(entity)
         let defaultID = entity == .event
             ? store.defaultCalendarForNewEvents?.calendarIdentifier
@@ -115,7 +150,7 @@ actor EventKitStore {
 
     // MARK: - Events
 
-    func listEvents(_ args: Args) throws -> [String: Any] {
+    public func listEvents(_ args: Args) throws -> [String: Any] {
         try ensure(.event)
         guard let start = try DateUtil.rangeStart(args.string("start"), field: "start") else {
             throw ToolError("'start' is required")
@@ -143,7 +178,7 @@ actor EventKitStore {
         ]
     }
 
-    func createEvent(_ args: Args) throws -> [String: Any] {
+    public func createEvent(_ args: Args) throws -> [String: Any] {
         try ensure(.event)
         let title = try args.requiredString("title")
         let start = try DateUtil.parse(try args.requiredString("start"), field: "start")
@@ -168,7 +203,7 @@ actor EventKitStore {
         return ["created": true, "event": Self.eventDict(event)]
     }
 
-    func updateEvent(_ args: Args) throws -> [String: Any] {
+    public func updateEvent(_ args: Args) throws -> [String: Any] {
         try ensure(.event)
         let event = try findEvent(args)
         let span = try spanArg(args)
@@ -205,7 +240,7 @@ actor EventKitStore {
         return ["updated": true, "event": Self.eventDict(event)]
     }
 
-    func deleteEvent(_ args: Args) throws -> [String: Any] {
+    public func deleteEvent(_ args: Args) throws -> [String: Any] {
         try ensure(.event)
         let event = try findEvent(args)
         let span = try spanArg(args)
@@ -273,7 +308,7 @@ actor EventKitStore {
 
     // MARK: - Reminders
 
-    func listReminders(_ args: Args) async throws -> [String: Any] {
+    public func listReminders(_ args: Args) async throws -> [String: Any] {
         try ensure(.reminder)
         let lists = try calendars(matching: args.stringArray("lists"), for: .reminder)
         let status = (args.string("status") ?? "incomplete").lowercased()
@@ -319,7 +354,7 @@ actor EventKitStore {
         ]
     }
 
-    func createReminder(_ args: Args) throws -> [String: Any] {
+    public func createReminder(_ args: Args) throws -> [String: Any] {
         try ensure(.reminder)
         let reminder = EKReminder(eventStore: store)
         reminder.title = try args.requiredString("title")
@@ -337,7 +372,7 @@ actor EventKitStore {
         return ["created": true, "reminder": Self.reminderDict(reminder)]
     }
 
-    func updateReminder(_ args: Args) throws -> [String: Any] {
+    public func updateReminder(_ args: Args) throws -> [String: Any] {
         try ensure(.reminder)
         let reminder = try findReminder(args)
         if let title = args.string("title") { reminder.title = title }
@@ -360,7 +395,7 @@ actor EventKitStore {
         return ["updated": true, "reminder": Self.reminderDict(reminder)]
     }
 
-    func deleteReminder(_ args: Args) throws -> [String: Any] {
+    public func deleteReminder(_ args: Args) throws -> [String: Any] {
         try ensure(.reminder)
         let reminder = try findReminder(args)
         let summary = Self.reminderDict(reminder)

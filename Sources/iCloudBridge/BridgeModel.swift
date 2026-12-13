@@ -1,0 +1,277 @@
+import AppKit
+import BridgeCore
+import Foundation
+import ServiceManagement
+
+struct TunnelStatus: Equatable {
+    var cloudflaredRunning = false
+    /// nil = no public URL configured or not checked yet.
+    var publicReachable: Bool?
+    var checkedAt: Date?
+    var detail = ""
+}
+
+enum ServiceSummary {
+    case notInstalled, needsApproval, running, starting, stopped
+
+    var label: String {
+        switch self {
+        case .notInstalled: return "Not installed"
+        case .needsApproval: return "Needs approval"
+        case .running: return "Running"
+        case .starting: return "Starting…"
+        case .stopped: return "Stopped"
+        }
+    }
+}
+
+@MainActor
+final class BridgeModel: ObservableObject {
+    @Published var serviceStatus: SMAppService.Status = .notRegistered
+    @Published var job = ServiceController.JobState()
+    @Published var agent: AgentStatus?
+    @Published var agentError: String?
+    @Published var activity = ActivitySnapshot()
+    @Published var settings = BridgeSettings.load()
+    @Published var tunnel = TunnelStatus()
+    @Published var logText = ""
+    @Published var legacyInstalled = false
+    @Published var message: String?
+    @Published var errorMessage: String?
+    @Published var busy = false
+    @Published var authorizing: Set<String> = []
+
+    var logsVisible = false
+    let service = ServiceController()
+    private var pollTask: Task<Void, Never>?
+    private var tick = 0
+
+    init() {
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    // MARK: - Derived state
+
+    var summary: ServiceSummary {
+        switch serviceStatus {
+        case .requiresApproval: return .needsApproval
+        case .enabled:
+            if agent != nil { return .running }
+            return job.pid != nil ? .starting : .stopped
+        default:
+            // A dev build run by hand still shows up as running.
+            return agent != nil ? .running : .notInstalled
+        }
+    }
+
+    var isInstalled: Bool { serviceStatus == .enabled || serviceStatus == .requiresApproval }
+    var isRunning: Bool { agent != nil }
+
+    var token: String? { Tokens.read(Paths.tokenFile) }
+
+    var localEndpoint: String? {
+        token.map { "http://\(settings.host):\(settings.port)/mcp/\($0)" }
+    }
+
+    var connectorURL: String? {
+        guard let base = settings.publicBase, let token else { return nil }
+        return "\(base)/mcp/\(token)"
+    }
+
+    // MARK: - Polling
+
+    func refresh() async {
+        serviceStatus = service.status
+        job = service.jobState()
+        legacyInstalled = service.legacyInstalled
+        let client = ControlClient(port: settings.controlPort)
+        do {
+            agent = try await client.status()
+            activity = try await client.activity()
+            agentError = nil
+        } catch {
+            agent = nil
+            agentError = error.localizedDescription
+        }
+        if tick % 10 == 0 { await refreshTunnel() }
+        tick += 1
+        if logsVisible { loadLogs() }
+    }
+
+    func refreshTunnel() async {
+        var status = TunnelStatus(checkedAt: Date())
+        status.cloudflaredRunning = Self.processRunning("cloudflared")
+        if let base = settings.publicBase, let url = URL(string: "\(base)/healthz") {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 5
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                status.publicReachable = code == 200 && String(data: data, encoding: .utf8) == "ok"
+                status.detail = status.publicReachable == true ? "\(base) answers" : "\(base) returned HTTP \(code)"
+            } catch {
+                status.publicReachable = false
+                status.detail = "\(base): \(error.localizedDescription)"
+            }
+        } else {
+            status.detail = "Set the public URL in Settings to check the tunnel end to end."
+        }
+        tunnel = status
+    }
+
+    private static func processRunning(_ name: String) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+        process.arguments = ["-x", name]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - Service actions
+
+    func install() {
+        perform("Installed. The agent starts now and at every login.") {
+            // Creates the token before first start, so the endpoint can be shown right away.
+            _ = try Tokens.loadOrCreate(Paths.tokenFile, migrateFrom: Paths.legacyTokenFile)
+            if self.service.legacyInstalled { try self.service.removeLegacy() }
+            try self.service.install()
+            if self.service.status == .requiresApproval {
+                self.service.openLoginItems()
+                throw ToolError("macOS needs you to allow iCloud MCP Bridge in System Settings > General > Login Items.")
+            }
+        }
+    }
+
+    func remove() {
+        perform("Removed. The agent is stopped and won't start at login.") {
+            try await self.service.remove()
+        }
+    }
+
+    func start() { perform("Started.") { try self.service.start() } }
+    func stop() { perform("Stopped. It starts again at next login, or with Start.") { try self.service.stop() } }
+    func restart() { perform("Restarted.") { try self.service.restart() } }
+
+    func removeLegacy() {
+        perform("Removed the old master-mcp install.") { try self.service.removeLegacy() }
+    }
+
+    // MARK: - Modules
+
+    func moduleSettings(_ module: ModuleStatus) -> ModuleSettings {
+        settings.modules[module.id] ?? ModuleSettings(enabled: module.enabled, allowWrites: module.allowWrites)
+    }
+
+    func setModule(_ module: ModuleStatus, enabled: Bool? = nil, allowWrites: Bool? = nil) {
+        var value = moduleSettings(module)
+        if let enabled { value.enabled = enabled }
+        if let allowWrites { value.allowWrites = allowWrites }
+        settings.modules[module.id] = value
+        saveSettings(restart: false)
+    }
+
+    func authorize(_ module: ModuleStatus) {
+        authorizing.insert(module.id)
+        Task {
+            defer { authorizing.remove(module.id) }
+            do {
+                let health = try await ControlClient(port: settings.controlPort).authorize(module.id)
+                message = "\(module.displayName): \(health.summary)"
+                await refresh()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func openPrivacySettings(_ module: ModuleStatus) {
+        if let string = module.privacySettingsURL, let url = URL(string: string) { NSWorkspace.shared.open(url) }
+    }
+
+    // MARK: - Settings
+
+    /// Saves settings.json and tells the agent. Port changes need a restart.
+    func saveSettings(restart: Bool) {
+        perform(restart ? "Saved. Restarting the agent…" : nil) {
+            try self.settings.save()
+            if restart {
+                if self.isInstalled { try self.service.restart() }
+            } else if self.isRunning {
+                _ = try await ControlClient(port: self.settings.controlPort).reload()
+            }
+        }
+    }
+
+    func rotateToken() {
+        perform("New token created. Update the connector URL in Claude.") {
+            try Tokens.rotate(Paths.tokenFile)
+            if self.isInstalled { try self.service.restart() }
+        }
+    }
+
+    func copy(_ text: String?, what: String) {
+        guard let text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        message = "Copied \(what)."
+    }
+
+    // MARK: - Logs
+
+    func loadLogs() {
+        guard let handle = try? FileHandle(forReadingFrom: Paths.logFile) else {
+            logText = "No log yet at \(Paths.logFile.path)"
+            return
+        }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let window: UInt64 = 256 * 1024
+        try? handle.seek(toOffset: size > window ? size - window : 0)
+        let data = handle.readDataToEndOfFile()
+        var text = String(decoding: data, as: UTF8.self)
+        if size > window, let firstNewline = text.firstIndex(of: "\n") {
+            text = String(text[text.index(after: firstNewline)...])
+        }
+        if text != logText { logText = text }
+    }
+
+    func clearLogs() {
+        try? FileManager.default.removeItem(at: Paths.logFile.appendingPathExtension("1"))
+        try? Data().write(to: Paths.logFile)
+        loadLogs()
+    }
+
+    func revealInFinder(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    // MARK: - Helpers
+
+    private func perform(_ success: String?, _ action: @escaping () async throws -> Void) {
+        busy = true
+        errorMessage = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await action()
+                if let success { message = success }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+            await refresh()
+        }
+    }
+}

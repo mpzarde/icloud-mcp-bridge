@@ -5,53 +5,68 @@ import Network
 /// serve one local client (cloudflared), so it handles one request at a time
 /// per connection, with Content-Length or chunked request bodies and keep-alive.
 
-struct HTTPRequest {
-    let method: String
-    let path: String
-    let headers: [String: String] // keys lowercased
-    let body: Data
+public struct HTTPRequest: Sendable {
+    public let method: String
+    public let path: String
+    public let query: [String: String]
+    public let headers: [String: String] // keys lowercased
+    public let body: Data
+    /// The TCP peer, e.g. "127.0.0.1" (cloudflared). The real client is in cf-connecting-ip.
+    public let peer: String
 }
 
-struct HTTPResponse {
-    var status: Int
-    var headers: [String: String] = [:]
-    var body = Data()
+public struct HTTPResponse: Sendable {
+    public var status: Int
+    public var headers: [String: String] = [:]
+    public var body = Data()
 
-    static func text(_ text: String, status: Int) -> HTTPResponse {
+    public init(status: Int, headers: [String: String] = [:], body: Data = Data()) {
+        self.status = status
+        self.headers = headers
+        self.body = body
+    }
+
+    public static func text(_ text: String, status: Int) -> HTTPResponse {
         HTTPResponse(status: status, headers: ["Content-Type": "text/plain; charset=utf-8"], body: Data(text.utf8))
     }
 
-    static func json(_ object: Any, status: Int = 200) -> HTTPResponse {
+    public static func json(_ object: Any, status: Int = 200) -> HTTPResponse {
         HTTPResponse(status: status, headers: ["Content-Type": "application/json"], body: jsonData(object))
+    }
+
+    public static func encoded<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
+        guard let data = try? ControlJSON.encoder.encode(value) else { return .text("encoding failed", status: 500) }
+        return HTTPResponse(status: status, headers: ["Content-Type": "application/json"], body: data)
     }
 }
 
-final class HTTPServer {
-    typealias Handler = (HTTPRequest) async -> HTTPResponse
+public final class HTTPServer {
+    public typealias Handler = @Sendable (HTTPRequest) async -> HTTPResponse
 
     private let listener: NWListener
-    private let queue = DispatchQueue(label: "master-mcp.http")
+    private let queue: DispatchQueue
     private let handler: Handler
     private let description: String
 
-    init(host: String, port: UInt16, handler: @escaping Handler) throws {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw ConfigError("invalid port \(port)") }
+    public init(name: String, host: String, port: UInt16, handler: @escaping Handler) throws {
+        guard let nwPort = NWEndpoint.Port(rawValue: port), port > 0 else { throw ToolError("invalid port \(port)") }
+        queue = DispatchQueue(label: "icloud-mcp-bridge.http.\(name)")
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: nwPort)
         listener = try NWListener(using: parameters)
         self.handler = handler
-        description = "\(host):\(port)"
+        description = "\(name) on http://\(host):\(port)"
     }
 
-    func start() {
+    public func start() {
         let description = self.description
         listener.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                log("listening on http://\(description)")
+                log("listening: \(description)")
             case .failed(let error):
-                log("error: listener failed: \(error)")
+                log("error: \(description) failed: \(error)")
                 exit(1)
             default:
                 break
@@ -187,8 +202,21 @@ private final class HTTPConnection {
 
         let target = String(requestLine[1])
         let path = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? target
-        let request = HTTPRequest(method: String(requestLine[0]).uppercased(), path: path, headers: headers, body: body)
+        let request = HTTPRequest(method: String(requestLine[0]).uppercased(), path: path,
+                                  query: Self.parseQuery(target), headers: headers, body: body, peer: peer)
         return .request(request, consumed)
+    }
+
+    private var peer: String {
+        if case .hostPort(let host, _) = connection.endpoint { return "\(host)" }
+        return "\(connection.endpoint)"
+    }
+
+    private static func parseQuery(_ target: String) -> [String: String] {
+        guard let components = URLComponents(string: "http://x\(target)") else { return [:] }
+        var query: [String: String] = [:]
+        for item in components.queryItems ?? [] { query[item.name] = item.value ?? "" }
+        return query
     }
 
     private func decodeChunked(from start: Int) -> ChunkResult {
@@ -224,6 +252,7 @@ private final class HTTPConnection {
         case 204: return "No Content"
         case 400: return "Bad Request"
         case 401: return "Unauthorized"
+        case 403: return "Forbidden"
         case 404: return "Not Found"
         case 405: return "Method Not Allowed"
         case 413: return "Payload Too Large"

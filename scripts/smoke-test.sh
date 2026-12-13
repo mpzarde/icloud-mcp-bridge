@@ -2,8 +2,8 @@
 # Talk MCP to the server: initialize, list tools, then call a few read-only tools.
 # usage: scripts/smoke-test.sh [base-url]   (default http://127.0.0.1:8765)
 set -euo pipefail
-BASE="${1:-http://127.0.0.1:${MASTER_MCP_PORT:-8765}}"
-TOKEN="${MASTER_MCP_TOKEN:-$(cat "$HOME/.config/master-mcp/token")}"
+BASE="${1:-http://127.0.0.1:${ICLOUD_BRIDGE_PORT:-8765}}"
+TOKEN="${ICLOUD_BRIDGE_TOKEN:-$(cat "$HOME/Library/Application Support/icloud-mcp-bridge/token")}"
 URL="$BASE/mcp/$TOKEN"
 
 rpc() {
@@ -20,6 +20,8 @@ echo "--- initialize"
 rpc '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' | pretty .
 echo "--- tools/list (names)"
 rpc '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | pretty -r '.result.tools[].name'
+echo "--- bridge_status"
+rpc '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"bridge_status","arguments":{}}}' | pretty '.result.structuredContent'
 echo "--- get_current_time"
 rpc '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_current_time","arguments":{}}}' | pretty '.result.structuredContent'
 echo "--- list_calendars"

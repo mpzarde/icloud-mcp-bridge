@@ -3,30 +3,36 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>local.mastermcp.server</string>
+    <string>local.icloudmcpbridge.app</string>
     <key>CFBundleName</key>
-    <string>MasterMCP</string>
+    <string>iCloud MCP Bridge</string>
     <key>CFBundleDisplayName</key>
-    <string>MasterMCP</string>
+    <string>iCloud MCP Bridge</string>
     <key>CFBundleExecutable</key>
-    <string>master-mcp</string>
+    <string>iCloudBridge</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.0.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 Martin Zardecki</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>MasterMCP lets Claude read and edit your calendar events.</string>
+    <string>iCloud MCP Bridge lets Claude read and edit your calendar events.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>MasterMCP lets Claude read and edit your calendar events.</string>
+    <string>iCloud MCP Bridge lets Claude read and edit your calendar events.</string>
     <key>NSRemindersFullAccessUsageDescription</key>
-    <string>MasterMCP lets Claude read and edit your reminders.</string>
+    <string>iCloud MCP Bridge lets Claude read and edit your reminders.</string>
     <key>NSRemindersUsageDescription</key>
-    <string>MasterMCP lets Claude read and edit your reminders.</string>
+    <string>iCloud MCP Bridge lets Claude read and edit your reminders.</string>
 </dict>
 </plist>

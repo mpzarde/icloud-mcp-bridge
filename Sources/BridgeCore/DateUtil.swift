@@ -3,10 +3,10 @@ import Foundation
 /// Dates in and out. Input accepts ISO 8601 with an offset, a local
 /// date-time (interpreted in the Mac's time zone) or a bare date.
 /// Output is ISO 8601 in the Mac's local time zone with its offset.
-enum DateUtil {
-    struct Parsed {
-        let date: Date
-        let dateOnly: Bool
+public enum DateUtil {
+    public struct Parsed {
+        public let date: Date
+        public let dateOnly: Bool
     }
 
     private static func posix(_ format: String) -> DateFormatter {
@@ -42,11 +42,11 @@ enum DateUtil {
         return formatter
     }()
 
-    static func iso(_ date: Date) -> String { isoOutput.string(from: date) }
+    public static func iso(_ date: Date) -> String { isoOutput.string(from: date) }
 
-    static func dateOnly(_ date: Date) -> String { dayFormatter.string(from: date) }
+    public static func dateOnly(_ date: Date) -> String { dayFormatter.string(from: date) }
 
-    static func parse(_ text: String, field: String) throws -> Parsed {
+    public static func parse(_ text: String, field: String) throws -> Parsed {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.count == 10, let date = dayFormatter.date(from: trimmed) {
             return Parsed(date: date, dateOnly: true)
@@ -61,19 +61,19 @@ enum DateUtil {
     }
 
     /// Start of a range: a bare date means the start of that day.
-    static func rangeStart(_ text: String?, field: String) throws -> Date? {
+    public static func rangeStart(_ text: String?, field: String) throws -> Date? {
         guard let text = nonEmpty(text) else { return nil }
         return try parse(text, field: field).date
     }
 
     /// End of a range: a bare date means the end of that day (inclusive).
-    static func rangeEnd(_ text: String?, field: String) throws -> Date? {
+    public static func rangeEnd(_ text: String?, field: String) throws -> Date? {
         guard let text = nonEmpty(text) else { return nil }
         let parsed = try parse(text, field: field)
         return parsed.dateOnly ? endOfDay(parsed.date) : parsed.date
     }
 
-    static func endOfDay(_ date: Date) -> Date {
+    public static func endOfDay(_ date: Date) -> Date {
         let start = Calendar.current.startOfDay(for: date)
         return Calendar.current.date(byAdding: DateComponents(day: 1, second: -1), to: start) ?? date
     }

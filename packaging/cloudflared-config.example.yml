@@ -1,5 +1,5 @@
 # Copy to ~/.cloudflared/config.yml and fill in your tunnel id and hostname.
-# See README.md, "Expose it with a Cloudflare Tunnel".
+# See README.md, "Cloudflare Tunnel". Point it at the MCP port (8765), never the control port (8764).
 tunnel: <TUNNEL-UUID>
 credentials-file: /Users/<you>/.cloudflared/<TUNNEL-UUID>.json
 

@@ -1,135 +1,130 @@
-# master-mcp
+# iCloud MCP Bridge
 
-An MCP server that reads and writes **Calendar events and Reminders** on a Mac. Claude (for example Claude Duet, as a custom connector) reaches it over **Streamable HTTP** through a **Cloudflare Tunnel**.
+A Mac app that exposes your **iCloud data**, as synced to that Mac, to Claude as an MCP server. Claude (for example as a custom connector) reaches it over **Streamable HTTP** through a **Cloudflare Tunnel**.
 
-It uses Apple's **EventKit**, so it sees every account synced to that Mac (iCloud, Google, Exchange…), including **iCloud Reminders**, which aren't available over CalDAV.
+The app doesn't talk to iCloud. It only uses the Mac's own services through public Apple APIs. EventKit gives it every calendar account synced to the Mac (iCloud, Google, Exchange…), and also **iCloud Reminders**, which CalDAV can't reach.
 
 ```
-Claude (Duet) ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared ──▶ 127.0.0.1:8765 master-mcp ──EventKit──▶ Calendar / Reminders
+Claude ──HTTPS──▶ Cloudflare ──tunnel──▶ cloudflared ──▶ 127.0.0.1:8765  bridge-agent ──EventKit──▶ Calendar / Reminders
+                                                         127.0.0.1:8764  control API ◀── iCloud MCP Bridge.app (menu bar)
 ```
 
-* One native Swift binary with no dependencies. It runs as a LaunchAgent inside `~/Applications/MasterMCP.app`, which gives macOS a proper app identity for the privacy prompts.
-* It listens only on `127.0.0.1`. The only route in from outside is the tunnel.
-* The endpoint is `/mcp/<64-hex-char secret>`, so **the URL is the password**. `/mcp` with `Authorization: Bearer <secret>` also works.
-* It's stateless MCP: JSON responses only, no sessions, no SSE. It supports protocol versions 2025-06-18, 2025-03-26 and 2024-11-05.
+## What's in the box
 
-## Tools
+`iCloud MCP Bridge.app` contains two executables:
 
-| Tool | What it does |
-|---|---|
-| `get_current_time` | Current time, weekday and time zone of the Mac |
-| `list_calendars` | Event calendars: ids, account, writable, default |
-| `list_events` | Events in a range (recurring events are expanded), optional calendar and text filters |
-| `create_event` | Title, start/end or all-day, calendar, location, notes, url, alerts, recurrence |
-| `update_event` | Any field. For recurring events, use `occurrence_start` + `span` (`this` or `future`) |
-| `delete_event` | Same occurrence/span handling |
-| `list_reminder_lists` | Reminders lists: ids, account, writable, default |
-| `list_reminders` | Incomplete, completed or all. Filters: list, due range, completion range, text |
-| `create_reminder` | Title, list, due date or date-time (an alert is added for timed ones), notes, priority, url, recurrence |
-| `update_reminder` | Any field, including `completed: true` to check it off |
-| `delete_reminder` | Permanent delete |
+* **`iCloudBridge`** is the menu-bar app and window:
+  * install, remove, start, stop and restart the service
+  * turn services on or off, and allow or block changes (write tools) per service
+  * request macOS permissions
+  * see clients, recent requests and the tunnel status
+  * read the log
+  * set the public URL and the ports
+  * rotate the secret
+* **`bridge-agent`** is the MCP server. The app registers it with `SMAppService` as a per-user LaunchAgent. It runs in the background, starts at login, and keeps running when the app is closed.
 
-Calendars and lists can be referenced by id or by exact (unique) name. Dates are accepted as ISO 8601 with offset (`2026-12-11T14:00:00-05:00`), local time (`2026-12-11T14:00`, Mac time zone), or a bare date (`2026-12-11`).
+It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy permissions and iCloud sync are all per user and need a logged-in session. For an always-on Mac, turn on automatic login. Note that FileVault turns automatic login off.
+
+## Services (modules)
+
+| Service | Tools | API | "Connected" check |
+|---|---|---|---|
+| System (always on) | `get_current_time`, `bridge_status` | — | — |
+| Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
+| Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
+
+When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
+
+Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`, in the Mac's time zone), or as a bare date. Calendars and lists can be referenced by id or by an exact name, as long as the name is unique.
+
+### Adding a service
+
+1. Create a target (for example `Sources/DriveModule`) that depends on `BridgeCore`, and implement `BridgeModule`:
+   * `id`, `displayName` and `symbolName`
+   * `tools`: MCP tool JSON, where `readOnlyHint: true` marks read tools
+   * `call`
+   * `health()`, which reports the permission and iCloud status
+   * `requestAccess()`
+2. Add it to the module list in `Sources/bridge-agent/main.swift` and to the agent's dependencies in `Package.swift`.
+3. Add any `NS…UsageDescription` keys it needs to `packaging/Info.plist`.
+
+The app picks the new service up automatically. Tool names must be unique across modules, and the agent checks this at startup.
+
+Planned: iCloud Drive (`FileManager`/`NSFileCoordinator`, limited to the iCloud Drive folder), Photos (PhotoKit) and Mail. Mail has no public API besides scripting Mail.app, which is ruled out, so its approach is still open.
 
 ## Requirements
 
-* macOS 14 Sonoma or later. The newer EventKit "full access" APIs are used.
-* Xcode or the Command Line Tools (`xcode-select --install`), for Swift 5.9+.
+* macOS 14 or later, and Xcode (Swift 6 toolchain).
+* A signing certificate, so permissions survive rebuilds. The build script reads `CODESIGN_IDENTITY` from `.env`; see `.env.example`.
 * `cloudflared` and a domain on Cloudflare, for remote access.
-
-Pick **one** Mac to run it on (the M3 Ultra or the M5 mini). Ideally pick the one that's always on and signed into the iCloud account that holds your calendars and reminders. Running it on both does no harm, but each needs its own tunnel hostname.
 
 ## Install
 
 ```bash
-git clone <this repo> ~/projects/master-mcp
-cd ~/projects/master-mcp
-./scripts/install.sh
+./scripts/build-app.sh --install
 ```
 
-The script:
+This builds, signs, copies the app to `/Applications` and opens it. Then, in the window:
 
-1. Builds a release binary.
-2. Creates `~/Applications/MasterMCP.app` and signs it ad-hoc.
-3. Generates a secret token in `~/.config/master-mcp/token` (mode 600).
-4. Launches the app once with `authorize`, which shows macOS's Calendars and Reminders prompts. **Click Allow for both.**
-5. Installs and starts the LaunchAgent `local.mastermcp.server` (logs go to `~/Library/Logs/master-mcp.log`).
-6. Prints the local endpoint.
+1. **Overview > Install Service.** If macOS asks, allow it under System Settings > General > Login Items.
+2. **Services > Request Access** for Calendar and Reminders. Click **Allow** in each macOS prompt.
+3. **Settings > Public URL:** enter your tunnel hostname. Then **Overview > Copy** the connector URL.
 
-Then check that it works:
+Re-running `build-app.sh --install` after changes replaces the app and restarts a running agent with the new build.
 
-```bash
-./scripts/smoke-test.sh
-```
+### Upgrading from master-mcp
 
-### Permissions troubleshooting
+The install removes the old `local.mastermcp.server` LaunchAgent and `~/Applications/MasterMCP.app`, because they used the same port. The old token in `~/.config/master-mcp/token` is reused, so **your existing connector URL keeps working**. Permissions have to be granted once more, because the app identity has changed.
 
-* Check the status with `~/Applications/MasterMCP.app/Contents/MacOS/master-mcp status`.
-* If no prompt appeared or you clicked Don't Allow, go to System Settings > Privacy & Security > Calendars (and Reminders) and turn on **MasterMCP**. Or reset and retry:
-  ```bash
-  tccutil reset Calendar local.mastermcp.server
-  tccutil reset Reminders local.mastermcp.server
-  open -W ~/Applications/MasterMCP.app --args authorize
-  launchctl kickstart -k gui/$(id -u)/local.mastermcp.server
-  ```
-* With ad-hoc signing, macOS can treat each rebuild as a new app and ask again. If you have a signing certificate, keep the grant across rebuilds with `CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/install.sh`.
+## Files
 
-## Expose it with a Cloudflare Tunnel
+| What | Where |
+|---|---|
+| App | `/Applications/iCloud MCP Bridge.app` |
+| Settings | `~/Library/Application Support/icloud-mcp-bridge/settings.json` |
+| MCP secret (in the URL) | `~/Library/Application Support/icloud-mcp-bridge/token` (0600) |
+| Control API secret | `~/Library/Application Support/icloud-mcp-bridge/control-token` (0600) |
+| Log | `~/Library/Logs/icloud-mcp-bridge.log` (rotated at 5 MB) |
+| launchd label | `local.icloudmcpbridge.agent` |
 
-On the same Mac:
+## Security
+
+* Both listeners bind to `127.0.0.1`. The only route in from outside is the tunnel.
+* **MCP endpoint:** `/mcp/<64-hex secret>`, so **the URL is the password**. `/mcp` with `Authorization: Bearer <secret>` also works. Rotate the secret in Settings.
+* **Control API:** it's on its own port (8764), which the tunnel must **not** point to. It needs the separate control token, and it rejects any request that carries Cloudflare headers.
+* Turn off changes for any service Claude should only read. Consider putting Cloudflare Access in front of the hostname before adding services like files or mail.
+
+## Cloudflare Tunnel
 
 ```bash
 brew install cloudflared
-cloudflared tunnel login                      # pick the domain
-cloudflared tunnel create master-mcp          # prints a tunnel UUID
-cloudflared tunnel route dns master-mcp mcp.example.com
+cloudflared tunnel login
+cloudflared tunnel create icloud-mcp-bridge
+cloudflared tunnel route dns icloud-mcp-bridge mcp.example.com
 ```
 
-Copy `packaging/cloudflared-config.example.yml` to `~/.cloudflared/config.yml`, fill in the UUID, credentials path and hostname, then:
+Copy `packaging/cloudflared-config.example.yml` to `~/.cloudflared/config.yml`. It points at `http://127.0.0.1:8765`; never point it at the control port. Then run `cloudflared tunnel run icloud-mcp-bridge` to try it, and `sudo cloudflared service install` to keep it running. The Overview pane shows whether `cloudflared` is running and whether the public URL answers.
 
-```bash
-cloudflared tunnel run master-mcp             # try it in the foreground first
-sudo cloudflared service install              # then run it at boot
-```
-
-Test from anywhere:
-
-```bash
-./scripts/smoke-test.sh https://mcp.example.com
-```
-
-> For a quick throwaway test without a domain, run `cloudflared tunnel --url http://127.0.0.1:8765`. It gives a random `*.trycloudflare.com` URL that changes on each run.
-
-If Cloudflare's **Bot Fight Mode** or WAF rules are on for the zone, they may block Claude's server-to-server requests. Add a skip rule for that hostname if connecting fails with 403s.
-
-## Add it to Claude
-
-In Claude, add a **custom connector** with the URL:
-
-```
-https://mcp.example.com/mcp/<contents of ~/.config/master-mcp/token>
-```
-
-Leave OAuth / client id empty. The server is "authless" from the connector's point of view, because the secret is in the URL.
-
-To rotate the secret, run `openssl rand -hex 32 > ~/.config/master-mcp/token && launchctl kickstart -k gui/$(id -u)/local.mastermcp.server`, then update the connector URL.
+If Bot Fight Mode or WAF rules block Claude's server-to-server requests (you'll see 403s), add a skip rule for the hostname.
 
 ## Development
 
 ```bash
 swift build
-# Running from Terminal: macOS attributes permissions to Terminal, not MasterMCP.
-MASTER_MCP_TOKEN=$(cat ~/.config/master-mcp/token) .build/debug/master-mcp serve --port 8766
-./scripts/smoke-test.sh http://127.0.0.1:8766
+.build/debug/bridge-agent --port 18765 --control-port 18764   # run the agent by hand
+./scripts/smoke-test.sh http://127.0.0.1:18765
 ```
 
-Layout:
+Run from Terminal, macOS checks the permissions against Terminal, not against the app.
 
-* `Sources/MasterMCP/HTTPServer.swift`: minimal HTTP/1.1 on Network.framework
-* `Sources/MasterMCP/MCPServer.swift`: JSON-RPC / MCP handling and auth
-* `Sources/MasterMCP/Tools.swift`: tool schemas and dispatch
-* `Sources/MasterMCP/EventKitStore.swift`: all Calendar and Reminders logic
-* `scripts/`: install, uninstall, smoke test
+```
+Sources/BridgeCore/       HTTP server, MCP (JSON-RPC), BridgeModule + registry, settings, tokens, control API, activity log
+Sources/EventKitModules/  EventKitStore, CalendarModule, RemindersModule
+Sources/bridge-agent/     agent entry point: wires modules, servers, SIGTERM
+Sources/iCloudBridge/     SwiftUI app: ServiceController (SMAppService/launchctl), ControlClient, views
+packaging/                Info.plist, agent.plist (bundled LaunchAgent), cloudflared example
+scripts/                  build-app.sh, uninstall.sh, smoke-test.sh
+```
 
 ## Uninstall
 
