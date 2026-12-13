@@ -140,17 +140,19 @@ identities:
 # the identity, lets codesign use the key without a prompt, and adds the keychain
 # to the search list so Xcode sees the certificate.
 P12 ?=
+# zsh leaves ~ unexpanded in P12=~/..., so expand a leading ~ here.
+P12_FILE = $(patsubst ~/%,$(HOME)/%,$(P12))
 signing-keychain:
-	@test -n "$(P12)" && test -f "$(P12)" || { echo "usage: make signing-keychain P12=path/to/cert.p12 [P12_PASSWORD=...]" >&2; exit 2; }
+	@test -n "$(P12_FILE)" && test -f "$(P12_FILE)" || { echo "usage: make signing-keychain P12=path/to/cert.p12 (file not found: $(P12_FILE)) [P12_PASSWORD=...]" >&2; exit 2; }
 	@kc='$(SIGNING_KEYCHAIN)'; pw='$(KC_PASSWORD)'; \
 	if [ -f "$$kc" ] && [ -z "$$pw" ]; then echo "error: $$kc exists but .env has no SIGNING_KEYCHAIN_PASSWORD" >&2; exit 1; fi; \
 	if [ -z "$$pw" ]; then pw=$$(openssl rand -hex 24); fi; \
 	p12pw='$(P12_PASSWORD)'; \
-	if [ -z "$$p12pw" ]; then printf "Password of $(P12): "; stty -echo </dev/tty; read -r p12pw </dev/tty; stty echo </dev/tty; echo; fi; \
+	if [ -z "$$p12pw" ]; then printf "Password of $(P12_FILE): "; stty -echo </dev/tty; read -r p12pw </dev/tty; stty echo </dev/tty; echo; fi; \
 	if [ ! -f "$$kc" ]; then security create-keychain -p "$$pw" "$$kc" || exit 1; fi; \
 	security set-keychain-settings "$$kc" && \
 	security unlock-keychain -p "$$pw" "$$kc" && \
-	security import "$(P12)" -k "$$kc" -P "$$p12pw" -T /usr/bin/codesign -T /usr/bin/security && \
+	security import "$(P12_FILE)" -k "$$kc" -P "$$p12pw" -T /usr/bin/codesign -T /usr/bin/security && \
 	security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$$pw" "$$kc" >/dev/null || exit 1; \
 	list=$$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$$//'); \
 	if ! printf '%s\n' "$$list" | grep -qxF "$$kc"; then \
