@@ -247,6 +247,10 @@ final class BridgeModel: ObservableObject {
         if let string = module.privacySettingsURL, let url = URL(string: string) { NSWorkspace.shared.open(url) }
     }
 
+    func openFixSettings(_ module: ModuleStatus) {
+        if let string = module.health.fixURL, let url = URL(string: string) { NSWorkspace.shared.open(url) }
+    }
+
     // MARK: - Settings
 
     /// Saves settings.json and tells the agent. Port changes need a restart.

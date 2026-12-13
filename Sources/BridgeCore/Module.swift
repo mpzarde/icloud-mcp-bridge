@@ -42,9 +42,16 @@ public struct ModuleHealth: Codable, Equatable, Sendable {
     /// its tools are then withheld from Claude (the user's on/off setting is kept).
     public var blocking: Bool
     public var details: [String]
+    /// When the fix is somewhere other than the module's privacy pane: a settings
+    /// URL and its button title, e.g. iCloud settings when iCloud Drive is off.
+    public var fixURL: String?
+    public var fixLabel: String?
 
     public init(state: State, summary: String, permission: String? = nil, canRequestAccess: Bool = false,
-                iCloudConnected: Bool? = nil, blocking: Bool = false, details: [String] = []) {
+                iCloudConnected: Bool? = nil, blocking: Bool = false, details: [String] = [],
+                fixURL: String? = nil, fixLabel: String? = nil) {
+        self.fixURL = fixURL
+        self.fixLabel = fixLabel
         self.state = state
         self.blocking = blocking
         self.summary = summary

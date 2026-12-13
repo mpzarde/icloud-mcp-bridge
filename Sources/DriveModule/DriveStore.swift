@@ -406,7 +406,9 @@ final class DriveStore: @unchecked Sendable {
     func health(timeout: TimeInterval, useCache: Bool) async -> ModuleHealth {
         guard fm.fileExists(atPath: root.path) else {
             return ModuleHealth(state: .error, summary: "iCloud Drive isn't set up on this Mac", iCloudConnected: false,
-                                details: ["No folder at \(root.path).", "Turn on iCloud Drive in System Settings > Apple Account > iCloud."])
+                                details: ["No folder at \(root.path).", "Turn on iCloud Drive in System Settings > Apple Account > iCloud > iCloud Drive (Sync this Mac), wait for the iCloud Drive folder to appear in Finder, then restart the service."],
+                                fixURL: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings:icloud",
+                                fixLabel: "Open iCloud Settings…")
         }
         let result = await probe.check(root: root, timeout: timeout, useCache: useCache)
         switch result {
@@ -427,7 +429,9 @@ final class DriveStore: @unchecked Sendable {
             case .notIndexed(let reason, let fix):
                 return ModuleHealth(state: .error, summary: "Spotlight isn't indexing iCloud Drive", permission: "allowed",
                                     iCloudConnected: ubiquitous, blocking: true,
-                                    details: [reason] + fix + ["iCloud Drive turns back on by itself within a minute of Spotlight finding its files."])
+                                    details: [reason] + fix + ["iCloud Drive turns back on by itself within a minute of Spotlight finding its files."],
+                                    fixURL: "x-apple.systempreferences:com.apple.Spotlight-Settings.extension",
+                                    fixLabel: "Open Spotlight Settings…")
             }
             return ModuleHealth(state: state,
                                 summary: ubiquitous ? "Access OK · iCloud Drive connected" : "Access OK · sync not confirmed",

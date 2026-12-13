@@ -80,8 +80,12 @@ struct ModuleRow: View {
                         }
                     }
                 }
-                if module.privacySettingsURL != nil, module.health.state != .ok {
-                    Button("Open Privacy Settings…") { model.openPrivacySettings(module) }
+                if module.health.state != .ok {
+                    if let label = module.health.fixLabel, module.health.fixURL != nil {
+                        Button(label) { model.openFixSettings(module) }
+                    } else if module.privacySettingsURL != nil {
+                        Button("Open Privacy Settings…") { model.openPrivacySettings(module) }
+                    }
                 }
                 Spacer()
                 Button(expanded ? "Hide Details" : "Details") { withAnimation { expanded.toggle() } }
