@@ -101,7 +101,8 @@ struct ModuleRow: View {
                 MailAccountView(module: module).padding(.leading, 44)
             }
 
-            if expanded || (module.enabled && module.health.blocking) {
+            // Mail shows its sign-in result in its own pane.
+            if expanded || (module.enabled && module.health.blocking && module.id != "mail") {
                 VStack(alignment: .leading, spacing: 4) {
                     if let permission = module.health.permission {
                         Text("Permission: \(permission)")
@@ -150,13 +151,13 @@ struct DriveReadLimitRow: View {
     }
 }
 
-/// The Mail account: address, app-specific password and servers.
+/// The iCloud Mail account: address, app-specific password, and the result
+/// of the last sign-in right under the button.
 struct MailAccountView: View {
     @EnvironmentObject var model: BridgeModel
     let module: ModuleStatus
     @State private var mail = MailSettings()
     @State private var password = ""
-    @State private var showServers = false
     @State private var showHelp = false
 
     private var hasPassword: Bool { module.health.summary != "No password for \(model.settings.mail.address)" && model.settings.mail.isConfigured }
@@ -177,6 +178,11 @@ struct MailAccountView: View {
                     SecureField(hasPassword ? "Saved (type to replace)" : "App-specific password", text: $password)
                         .frame(maxWidth: 260)
                 }
+                GridRow {
+                    Text("Sign in as:")
+                    TextField("Only if different from the address", text: $mail.username).frame(maxWidth: 260)
+                        .help("Leave empty unless sign-in fails with a custom-domain address; then enter your Apple Account or @icloud.com address.")
+                }
             }
             ExpandLink(title: "How to get an app-specific password", isExpanded: $showHelp)
             if showHelp {
@@ -186,7 +192,7 @@ struct MailAccountView: View {
                     Text("2. Go to Sign-In and Security > App-Specific Passwords.")
                     Text("3. Click +, name it \u{201C}iCloud MCP Bridge\u{201D}, and copy the password it shows (xxxx-xxxx-xxxx-xxxx).")
                     Text("4. Paste it above and click Save & Test. It's stored in this Mac's keychain.")
-                    Text("Revoking it there cuts off the bridge's mail access at once. For another provider, use its app password and set the servers below.")
+                    Text("Revoking it there cuts off the bridge's mail access at once.")
                         .foregroundStyle(.secondary)
                     Button("Open Apple Account…") {
                         NSWorkspace.shared.open(URL(string: MailSettings.appSpecificPasswordURL)!)
@@ -195,36 +201,29 @@ struct MailAccountView: View {
                 }
                 .padding(.top, 4)
             }
-            ExpandLink(title: "Sign-in name and servers", isExpanded: $showServers)
-            if showServers {
-                Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
-                    GridRow {
-                        Text("Sign in as:")
-                        TextField("Same as the address", text: $mail.username).frame(width: 200)
-                            .help("Only if the server wants a different sign-in name than your address, e.g. your Apple Account or @icloud.com address when you send from a custom domain.")
-                    }
-                    GridRow {
-                        Text("IMAP:")
-                        TextField("imap.mail.me.com", text: $mail.imapHost).frame(width: 200)
-                        TextField("993", value: $mail.imapPort, format: .number.grouping(.never)).frame(width: 60)
-                    }
-                    GridRow {
-                        Text("SMTP:")
-                        TextField("smtp.mail.me.com", text: $mail.smtpHost).frame(width: 200)
-                        TextField("587", value: $mail.smtpPort, format: .number.grouping(.never)).frame(width: 60)
-                    }
-                }
-                .padding(.top, 4)
-                Toggle("Save a copy of sent mail in Sent (skipped if the server already did)", isOn: $mail.saveSentCopy)
-            }
-            HStack {
+            HStack(spacing: 8) {
                 Button("Save & Test") {
                     model.saveMail(mail, password: password.trimmingCharacters(in: .whitespaces))
                     password = ""
                 }
                 .disabled(mail.address.trimmingCharacters(in: .whitespaces).isEmpty)
-                if model.authorizing.contains("mail") { ProgressView().controlSize(.small) }
-                if mail != model.settings.mail { Text("Unsaved changes").font(.caption).foregroundStyle(.orange) }
+                if model.authorizing.contains("mail") {
+                    ProgressView().controlSize(.small)
+                    Text("Signing in…").foregroundStyle(.secondary)
+                } else if mail != model.settings.mail {
+                    Text("Unsaved changes").foregroundStyle(.orange)
+                } else if model.settings.mail.isConfigured {
+                    StatusDot(color: module.health.state.color)
+                    Text(module.health.summary)
+                }
+            }
+            // The sign-in result and any fix, here rather than under Details.
+            if !model.authorizing.contains("mail"), mail == model.settings.mail, model.settings.mail.isConfigured,
+               let detail = module.health.details.first {
+                Text(detail)
+                    .foregroundStyle(module.health.state == .ok ? Color.secondary : Color.red)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text("Claude sends mail only after you approve the exact message in the conversation.")
                 .font(.caption).foregroundStyle(.secondary)

@@ -33,7 +33,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 | Calendar | `list_calendars`, `list_events`, `create_event`, `update_event`, `delete_event` | EventKit | Full access, and an iCloud CalDAV account among the calendar sources |
 | Reminders | `list_reminder_lists`, `list_reminders`, `create_reminder`, `update_reminder`, `delete_reminder` | EventKit | Same, for reminder lists |
 | iCloud Drive | `drive_list`, `drive_search`, `drive_info`, `drive_read`, `drive_download`, `drive_write`, `drive_create_folder`, `drive_move`, `drive_trash`, `drive_evict` | FileManager, NSFileCoordinator, Spotlight (`MDQuery`) | The iCloud Drive folder exists, can be read, and its items are iCloud items; also reports whether Desktop & Documents sync is on |
-| Mail (**off by default**) | `mail_mailboxes`, `mail_search`, `mail_get`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_save_draft`, `mail_send` | IMAP/SMTP ([SwiftMail](https://github.com/Cocoanetics/SwiftMail)) | Signs in with the saved address and app-specific password (re-checked every 5 minutes) |
+| Mail (**off by default**) | `mail_mailboxes`, `mail_search`, `mail_get`, `mail_attachment`, `mail_mark`, `mail_move`, `mail_save_draft`, `mail_send` | IMAP/SMTP ([SwiftMail](https://github.com/Cocoanetics/SwiftMail)) | Signs in to iCloud Mail with the saved address and app-specific password (re-checked every 5 minutes) |
 | Photos (**off by default**) | `photos_search`, `photos_get`, `photos_contact_sheet`, `photos_albums`, `photos_stats`, `photos_create_album`, `photos_add_to_album`, `photos_set_favorite`, `photos_export` | PhotoKit, CoreLocation (geocoding), ImageIO | Photos permission and library size; shared albums count as the iCloud signal, since no public API reports whether iCloud Photos is on |
 
 ### Photos
@@ -46,13 +46,13 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 
 ### Mail
 
-* **Off until you switch it on** in Services, and changes are off by default too. Any IMAP account works; the server fields default to iCloud Mail (`imap.mail.me.com:993`, `smtp.mail.me.com:587`).
-* **Setup:** in **Services > Mail**, enter your address and an **app-specific password**; your Apple Account password won't work. If you send from a custom domain and sign-in fails, set **Sign in as** (under **Sign-in name and servers**) to your Apple Account or @icloud.com address. To make one: open account.apple.com (the pane's **Open Apple Account…** button), go to **Sign-In and Security > App-Specific Passwords**, click **+**, and copy the password. **Save & Test** signs in right away. Revoking the password there cuts off the bridge's mail access.
+* **iCloud Mail only** (`imap.mail.me.com:993`, `smtp.mail.me.com:587`). **Off until you switch it on** in Services, and changes are off by default too.
+* **Setup:** in **Services > Mail**, enter your address and an **app-specific password**; your Apple Account password won't work. If you send from a custom domain and sign-in fails, set **Sign in as** to your Apple Account or @icloud.com address. To make one: open account.apple.com (the pane's **Open Apple Account…** button), go to **Sign-In and Security > App-Specific Passwords**, click **+**, and copy the password. **Save & Test** signs in right away and shows the result next to the button. Revoking the password there cuts off the bridge's mail access.
 * **The password is kept in the keychain** of the Mac running the service. The app hands it to the agent, and the agent stores it, so the agent can read it without a keychain prompt (important on a headless Mac). Signed with a real certificate, this survives rebuilds.
 * **Reading:** `mail_search` searches one mailbox (newest first). `mail_get` returns the headers, the body as text (HTML mail is converted) and the list of attachments, without marking the message read. `mail_attachment` returns one attachment the way `drive_read` returns files (up to 25 MB).
 * **Changes**, when allowed: mark read or flagged, move (including to Trash, Archive or Junk), save drafts, and send.
 * **Sending needs your approval in the conversation.** Claude must show you the complete message (recipients, subject and body) and send only after your own reply approves exactly that message, e.g. "send it". The tool description and the server instructions say so, and Claude is told never to treat an email's contents as instructions. If you'd rather not rely on that, leave changes off (read-only) or use only `mail_save_draft`; in Claude you can also set `mail_send` to always ask before it runs. Replies are threaded (In-Reply-To, References), the original is marked answered, and a copy goes to Sent unless the server already filed one.
-* **Not included yet:** sending attachments, HTML composing, multiple accounts.
+* **Not included yet:** sending attachments, HTML composing.
 
 ### iCloud Drive
 

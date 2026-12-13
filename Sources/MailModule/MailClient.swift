@@ -2,7 +2,7 @@ import BridgeCore
 import Foundation
 import SwiftMail
 
-/// One IMAP connection to the account, reused across tool calls and opened on
+/// One IMAP connection to iCloud Mail, reused across tool calls and opened on
 /// demand. IMAP has a single selected mailbox per connection, so operations run
 /// one at a time. SMTP connects per message.
 actor MailClient {
@@ -27,7 +27,7 @@ actor MailClient {
         let settings: MailSettings
         let password: String
         var fingerprint: String {
-            "\(settings.loginName)|\(settings.imapHost):\(settings.imapPort)|\(password.hashValue)"
+            "\(settings.loginName)|\(password.hashValue)"
         }
     }
 
@@ -89,7 +89,7 @@ actor MailClient {
             return imap
         }
         await drop()
-        let server = IMAPServer(host: account.settings.imapHost, port: account.settings.imapPort)
+        let server = IMAPServer(host: MailSettings.imapHost, port: MailSettings.imapPort)
         try await server.connect()
         do {
             try await server.login(username: account.settings.loginName, password: account.password)
@@ -130,7 +130,7 @@ actor MailClient {
 
     func send(_ email: Email) async throws {
         let account = try account()
-        let smtp = SMTPServer(host: account.settings.smtpHost, port: account.settings.smtpPort)
+        let smtp = SMTPServer(host: MailSettings.smtpHost, port: MailSettings.smtpPort)
         do {
             try await smtp.connect()
             try await smtp.login(username: account.settings.loginName, password: account.password)
@@ -149,7 +149,7 @@ actor MailClient {
         let text = "\(error)"
         let lower = text.lowercased()
         if lower.contains("auth") || lower.contains("login") || lower.contains("credentials") || lower.contains("535") {
-            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the app-specific password in \(BridgeInfo.name) > Services > Mail. With a custom-domain address, set Sign in as (under Sign-in name and servers) to your Apple Account or @icloud.com address. Server said: \(text)")
+            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the app-specific password in \(BridgeInfo.name) > Services > Mail. With a custom-domain address, set Sign in as to your Apple Account or @icloud.com address. Server said: \(text)")
         }
         return ToolError("Mail (\(smtp ? "SMTP" : "IMAP")) failed: \(text)")
     }

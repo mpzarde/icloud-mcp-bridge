@@ -1,13 +1,13 @@
 import BridgeCore
 import Foundation
 
-/// Mail over IMAP and SMTP with an app-specific password (iCloud Mail by
-/// default; any IMAP account works). There's no public macOS Mail API and
-/// scripting Mail.app is ruled out, so this talks to the mail servers directly.
+/// iCloud Mail over IMAP and SMTP with an app-specific password. There's no
+/// public macOS Mail API and scripting Mail.app is ruled out, so this talks to
+/// iCloud's mail servers directly.
 public final class MailModule: BridgeModule, @unchecked Sendable {
     public let id = "mail"
     public let displayName = "Mail"
-    public let summary = "Your mailbox over IMAP: search, read, file, draft and send (with your approval)"
+    public let summary = "iCloud Mail: search, read, file, draft and send (with your approval)"
     public let symbolName = "envelope"
     public let defaultEnabled = false
     public let defaultAllowWrites = false
@@ -81,13 +81,13 @@ public final class MailModule: BridgeModule, @unchecked Sendable {
         let health: ModuleHealth
         do {
             let detail = try await store.client.testSignIn()
-            health = ModuleHealth(state: .ok, summary: "Signed in as \(s.address)", iCloudConnected: s.imapHost.hasSuffix("mail.me.com") ? true : nil,
-                                  details: [detail] + (s.loginName != s.address ? ["Signs in as \(s.loginName)"] : []) + ["IMAP \(s.imapHost):\(s.imapPort) · SMTP \(s.smtpHost):\(s.smtpPort)"])
+            health = ModuleHealth(state: .ok, summary: "Signed in as \(s.address)", iCloudConnected: true,
+                                  details: [detail] + (s.loginName != s.address ? ["Signs in as \(s.loginName)"] : []))
         } catch {
             let text = "\(error)"
             let authFailed = text.contains("sign-in failed")
             health = ModuleHealth(state: authFailed ? .error : .warning,
-                                  summary: authFailed ? "Sign-in failed for \(s.address)" : "Can't reach the mail server (\(s.address))",
+                                  summary: authFailed ? "Sign-in failed for \(s.address)" : "Can't reach iCloud Mail",
                                   blocking: authFailed, details: [text],
                                   fixURL: authFailed ? MailModule.appSpecificPasswordURL : nil,
                                   fixLabel: authFailed ? "Open Apple Account…" : nil)

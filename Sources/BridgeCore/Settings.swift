@@ -35,8 +35,8 @@ public struct TunnelSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// The Mail account (IMAP + SMTP). The app-specific password is in the
-/// keychain (Secrets, module "mail", name "password"), not here.
+/// The iCloud Mail account. The app-specific password is in the keychain
+/// (Secrets, module "mail", name "password"), not here.
 public struct MailSettings: Codable, Equatable, Sendable {
     /// Sign-in name and From address, e.g. name@icloud.com.
     public var address = ""
@@ -45,12 +45,12 @@ public struct MailSettings: Codable, Equatable, Sendable {
     /// Sign-in name when it differs from the address (e.g. the Apple Account
     /// or @icloud.com address when sending from a custom domain).
     public var username = ""
-    public var imapHost = "imap.mail.me.com"
-    public var imapPort = 993
-    public var smtpHost = "smtp.mail.me.com"
-    public var smtpPort = 587
-    /// Put a copy of sent mail in the Sent mailbox, unless the server already did.
-    public var saveSentCopy = true
+
+    /// iCloud Mail's servers. Only iCloud is supported.
+    public static let imapHost = "imap.mail.me.com"
+    public static let imapPort = 993
+    public static let smtpHost = "smtp.mail.me.com"
+    public static let smtpPort = 587
 
     public init() {}
 
@@ -68,11 +68,6 @@ public struct MailSettings: Codable, Equatable, Sendable {
         address = try c.decodeIfPresent(String.self, forKey: .address) ?? d.address
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? d.name
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? d.username
-        imapHost = try c.decodeIfPresent(String.self, forKey: .imapHost) ?? d.imapHost
-        imapPort = try c.decodeIfPresent(Int.self, forKey: .imapPort) ?? d.imapPort
-        smtpHost = try c.decodeIfPresent(String.self, forKey: .smtpHost) ?? d.smtpHost
-        smtpPort = try c.decodeIfPresent(Int.self, forKey: .smtpPort) ?? d.smtpPort
-        saveSentCopy = try c.decodeIfPresent(Bool.self, forKey: .saveSentCopy) ?? d.saveSentCopy
     }
 }
 

@@ -327,11 +327,9 @@ final class MailStore: @unchecked Sendable {
                 }
             } catch { notes.append("Couldn't mark the original as answered: \(error)") }
         }
-        if settings().saveSentCopy {
-            do {
-                if let saved = try await saveSentCopy(email, messageID: messageID) { out["saved_to"] = saved }
-            } catch { notes.append("Sent, but couldn't save a copy in Sent: \(error)") }
-        }
+        do {
+            if let saved = try await saveSentCopy(email, messageID: messageID) { out["saved_to"] = saved }
+        } catch { notes.append("Sent, but couldn't save a copy in Sent: \(error)") }
         if !notes.isEmpty { out["notes"] = notes }
         return out
     }
