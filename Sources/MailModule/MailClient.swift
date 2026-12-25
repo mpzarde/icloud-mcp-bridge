@@ -149,7 +149,7 @@ actor MailClient {
         let text = "\(error)"
         let lower = text.lowercased()
         if lower.contains("auth") || lower.contains("login") || lower.contains("credentials") || lower.contains("535") {
-            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the app-specific password in \(BridgeInfo.name) > Services > Mail. With a custom-domain address, set Sign in as to your Apple Account or @icloud.com address. Server said: \(text)")
+            return ToolError("Mail sign-in failed (\(smtp ? "SMTP" : "IMAP")): check the app-specific password in \(BridgeInfo.name) > Services > Mail. Changing or resetting the Apple Account password revokes all app-specific passwords; if that happened, create a new one at account.apple.com and enter it there. With a custom-domain address, set Sign in as to your Apple Account or @icloud.com address. Server said: \(text)")
         }
         return ToolError("Mail (\(smtp ? "SMTP" : "IMAP")) failed: \(text)")
     }
