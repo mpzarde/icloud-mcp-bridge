@@ -35,7 +35,8 @@ actor MailClient {
     func account() throws -> Account {
         let s = settings()
         guard s.isConfigured else { throw ToolError("Mail isn't set up: add the account in \(BridgeInfo.name) > Services > Mail.") }
-        guard let password = Self.password, !password.isEmpty else {
+        // A pasted password can carry a line break, which IMAP rejects ("CRLF disallowed in literal").
+        guard let password = Self.password?.trimmingCharacters(in: .whitespacesAndNewlines), !password.isEmpty else {
             throw ToolError("Mail has no password: add an app-specific password in \(BridgeInfo.name) > Services > Mail.")
         }
         return Account(settings: s, password: password)
