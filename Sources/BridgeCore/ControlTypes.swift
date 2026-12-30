@@ -34,6 +34,9 @@ public struct ModuleStatus: Codable, Sendable, Identifiable {
     public var allowWrites: Bool
     public var tools: [String]
     public var writeTools: [String]
+    /// Export tools and their switch. Optional: an older agent doesn't report them.
+    public var exportTools: [String]?
+    public var allowExport: Bool?
     public var privacySettingsURL: String?
     public var health: ModuleHealth
 }

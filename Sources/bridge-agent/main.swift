@@ -98,16 +98,7 @@ let drive = DriveModule(
     }
 )
 
-/// photos_export writes into iCloud Drive only when the iCloud Drive service is
-/// on, allows changes and isn't blocked.
-let photos = PhotosModule(driveRoot: drive.root) { [registryRef, drive] in
-    guard let registry = registryRef.registry else { return "the bridge isn't ready" }
-    let s = registry.settings(for: drive)
-    if !s.enabled { return "the iCloud Drive service is turned off in iCloud MCP Bridge." }
-    if !s.allowWrites { return "changes are turned off for iCloud Drive in iCloud MCP Bridge." }
-    if let reason = registry.blockedReason(drive) { return "iCloud Drive is unavailable: \(reason)" }
-    return nil
-}
+let photos = PhotosModule(driveRoot: drive.root)
 
 let mail = MailModule { [registryRef] in registryRef.registry?.currentSettings.mail ?? MailSettings() }
 

@@ -15,10 +15,12 @@ public final class PhotosModule: BridgeModule, @unchecked Sendable {
 
     private let store: PhotosStore
 
-    /// `driveRoot` and `driveWriteCheck` let photos_export write into iCloud Drive
-    /// only when the iCloud Drive module allows changes (the check returns why not, or nil).
-    public init(driveRoot: URL, driveWriteCheck: @escaping @Sendable () -> String?) {
-        store = PhotosStore(driveRoot: driveRoot, driveWriteCheck: driveWriteCheck)
+    /// Follows "Allow export", not "Allow changes" here or for iCloud Drive.
+    public let exportTools: Set<String> = ["photos_export"]
+
+    /// photos_export saves into one folder in `driveRoot` (PhotosStore.exportFolderName).
+    public init(driveRoot: URL) {
+        store = PhotosStore(driveRoot: driveRoot)
     }
 
     public func call(_ tool: String, _ args: Args) async throws -> [String: Any] {
@@ -150,12 +152,11 @@ public final class PhotosModule: BridgeModule, @unchecked Sendable {
       },
       {
         "name": "photos_export",
-        "description": "Save full-quality files of photos or videos into a folder in iCloud Drive (downloads from iCloud if needed). Needs the iCloud Drive service with changes allowed. version 'current' includes edits; 'original' is the file as taken.",
+        "description": "Save full-quality copies of photos or videos into the 'Photos Export' folder in iCloud Drive (downloads from iCloud if needed). Never replaces a file or changes the library. Use when the user wants the files. The copies keep their metadata, including location. version 'current' includes edits; 'original' is the file as taken.",
         "inputSchema": {
           "type": "object",
           "properties": {
             "ids": {"type": "array", "items": {"type": "string"}, "description": "Up to 50."},
-            "folder": {"type": "string", "description": "iCloud Drive folder (default 'Photos Export'); created if missing."},
             "version": {"type": "string", "enum": ["current", "original"], "description": "Default 'current'."}
           },
           "required": ["ids"]

@@ -13,7 +13,7 @@ struct ModulesView: View {
                         ModuleRow(module: module).padding(.vertical, 6)
                     }
                 } footer: {
-                    Text("Turning a service off removes its tools from Claude right away; turning off changes leaves only the tools that read. Claude may need to reconnect to see the new list.")
+                    Text("Turning a service off removes its tools from Claude right away; turning off changes leaves only the tools that read (and export, which has its own switch). Claude may need to reconnect to see the new list.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -64,6 +64,14 @@ struct ModuleRow: View {
                         .disabled(!module.enabled)
                         .help("When off, only tools that read are available")
                     }
+                    if module.exportTools?.isEmpty == false {
+                        Toggle("Allow export", isOn: Binding(
+                            get: { model.moduleSettings(module).allowExport },
+                            set: { model.setModule(module, allowExport: $0) }
+                        ))
+                        .disabled(!module.enabled)
+                        .help("Lets Claude save copies of photos and videos to the Photos Export folder in iCloud Drive. Works with changes off, and never replaces a file.")
+                    }
                 }
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -108,7 +116,7 @@ struct ModuleRow: View {
                         Text("Permission: \(permission)")
                     }
                     ForEach(module.health.details, id: \.self) { Text($0) }
-                    Text("Tools: " + module.tools.map { module.writeTools.contains($0) ? "\($0) ✎" : $0 }.joined(separator: ", "))
+                    Text("Tools: " + module.tools.map { module.writeTools.contains($0) ? "\($0) ✎" : module.exportTools?.contains($0) == true ? "\($0) (export)" : $0 }.joined(separator: ", "))
                         .foregroundStyle(.secondary)
                 }
                 .font(.callout)

@@ -4,10 +4,22 @@ public struct ModuleSettings: Codable, Equatable, Sendable {
     public var enabled: Bool
     /// When false, the module's write tools (create/update/delete) are hidden.
     public var allowWrites: Bool
+    /// When true, the module's export tools are offered. Separate from allowWrites:
+    /// neither one turns the other on.
+    public var allowExport: Bool
 
-    public init(enabled: Bool, allowWrites: Bool) {
+    public init(enabled: Bool, allowWrites: Bool, allowExport: Bool = false) {
         self.enabled = enabled
         self.allowWrites = allowWrites
+        self.allowExport = allowExport
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        allowWrites = try c.decode(Bool.self, forKey: .allowWrites)
+        // Missing in settings saved before there was an export switch.
+        allowExport = try c.decodeIfPresent(Bool.self, forKey: .allowExport) ?? false
     }
 }
 

@@ -116,7 +116,8 @@ public final class ControlAPI: @unchecked Sendable {
             modules.append(ModuleStatus(
                 id: module.id, displayName: module.displayName, summary: module.summary, symbolName: module.symbolName,
                 isCore: module.isCore, enabled: s.enabled, allowWrites: s.allowWrites,
-                tools: module.tools.map(\.name), writeTools: module.tools.filter(\.isWrite).map(\.name),
+                tools: module.tools.map(\.name), writeTools: module.tools.filter { $0.isWrite && !module.exportTools.contains($0.name) }.map(\.name),
+                exportTools: module.exportTools.sorted(), allowExport: s.allowExport,
                 privacySettingsURL: module.privacySettingsURL, health: health
             ))
         }

@@ -7,12 +7,12 @@ import Photos
 
 final class PhotosStore: @unchecked Sendable {
     private let driveRoot: URL
-    private let driveWriteCheck: @Sendable () -> String?
+    /// The only folder export writes to.
+    static let exportFolderName = "Photos Export"
     private var library: PHPhotoLibrary { PHPhotoLibrary.shared() }
 
-    init(driveRoot: URL, driveWriteCheck: @escaping @Sendable () -> String?) {
+    init(driveRoot: URL) {
         self.driveRoot = driveRoot
-        self.driveWriteCheck = driveWriteCheck
     }
 
     // MARK: - Permission and health
@@ -356,18 +356,12 @@ final class PhotosStore: @unchecked Sendable {
 
     func export(_ args: Args) async throws -> [String: Any] {
         try ensureAccess()
-        if let reason = driveWriteCheck() { throw ToolError("Can't export: \(reason)") }
         let ids = args.stringArray("ids") ?? []
         guard !ids.isEmpty else { throw ToolError("'ids' is required") }
         guard ids.count <= 50 else { throw ToolError("At most 50 items per export.") }
         let original = (args.string("version") ?? "current").lowercased() == "original"
 
-        let folderName = nonEmpty(args.string("folder")) ?? "Photos Export"
-        let parts = folderName.split(separator: "/").map(String.init).filter { !$0.isEmpty && $0 != "." }
-        guard !parts.contains("..") else { throw ToolError("'..' is not allowed in the folder.") }
-        var folder = driveRoot
-        for part in parts { folder.appendPathComponent(part) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try Self.exportFolder(in: driveRoot)
 
         var saved: [[String: Any]] = []
         var failed: [[String: String]] = []
@@ -375,7 +369,7 @@ final class PhotosStore: @unchecked Sendable {
             do {
                 let asset = try findAsset(id)
                 let resource = try pickResource(asset, original: original)
-                let target = uniqueURL(in: folder, name: resource.originalFilename)
+                let target = Self.uniqueURL(in: folder, name: resource.originalFilename)
                 let options = PHAssetResourceRequestOptions()
                 options.isNetworkAccessAllowed = true
                 try await PHAssetResourceManager.default().writeData(for: resource, toFile: target, options: options)
@@ -385,7 +379,27 @@ final class PhotosStore: @unchecked Sendable {
                 failed.append(["id": id, "error": (error as? ToolError)?.description ?? error.localizedDescription])
             }
         }
-        return ["saved": saved, "failed": failed, "folder": parts.joined(separator: "/")]
+        return ["saved": saved, "failed": failed, "folder": Self.exportFolderName]
+    }
+
+    /// The export folder, created if missing. Refuses when iCloud Drive isn't on this
+    /// Mac (rather than making a folder that never syncs) and when the folder is a
+    /// file or a link, which could lead anywhere.
+    static func exportFolder(in root: URL) throws -> URL {
+        let fm = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ToolError("Can't export: iCloud Drive isn't set up on this Mac.")
+        }
+        let folder = root.appendingPathComponent(exportFolderName, isDirectory: true)
+        if let type = (try? fm.attributesOfItem(atPath: folder.path))?[.type] as? FileAttributeType {
+            guard type == .typeDirectory else {
+                throw ToolError("Can't export: '\(exportFolderName)' in iCloud Drive isn't a regular folder.")
+            }
+        } else {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        return folder
     }
 
     private func pickResource(_ asset: PHAsset, original: Bool) throws -> PHAssetResource {
@@ -400,7 +414,8 @@ final class PhotosStore: @unchecked Sendable {
         return any
     }
 
-    private func uniqueURL(in folder: URL, name: String) -> URL {
+    static func uniqueURL(in folder: URL, name: String) -> URL {
+        let name = name.replacingOccurrences(of: "/", with: "-") // stay in the folder
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = folder.appendingPathComponent(name)

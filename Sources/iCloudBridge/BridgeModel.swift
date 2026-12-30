@@ -218,13 +218,14 @@ final class BridgeModel: ObservableObject {
     // MARK: - Modules
 
     func moduleSettings(_ module: ModuleStatus) -> ModuleSettings {
-        settings.modules[module.id] ?? ModuleSettings(enabled: module.enabled, allowWrites: module.allowWrites)
+        settings.modules[module.id] ?? ModuleSettings(enabled: module.enabled, allowWrites: module.allowWrites, allowExport: module.allowExport ?? false)
     }
 
-    func setModule(_ module: ModuleStatus, enabled: Bool? = nil, allowWrites: Bool? = nil) {
+    func setModule(_ module: ModuleStatus, enabled: Bool? = nil, allowWrites: Bool? = nil, allowExport: Bool? = nil) {
         var value = moduleSettings(module)
         if let enabled { value.enabled = enabled }
         if let allowWrites { value.allowWrites = allowWrites }
+        if let allowExport { value.allowExport = allowExport }
         settings.modules[module.id] = value
         saveSettings(restart: false)
     }
