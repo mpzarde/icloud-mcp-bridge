@@ -42,7 +42,8 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 * **Search** by date range, place (a place name looked up with Apple's geocoder, or latitude/longitude, plus a radius), photo or video, kind (screenshot, selfie, live, portrait, panorama, HDR, slo-mo, time-lapse), favorites and album. Only photos with a saved location can match a place.
 * **Seeing photos:** `photos_get` returns the photo as an image (512, 1024 or 1568 px). For a video it returns a single frame. `details: true` adds camera information. `photos_contact_sheet`, or `preview: true` on a search, returns a numbered grid of up to 30 thumbnails in one image. Photos stored only in iCloud download on request.
 * **Not possible:** searching by person or face. PhotoKit doesn't expose People, and Claude doesn't do facial recognition.
-* **Changes**, when allowed: create albums, add to your albums, and set favorites. There's no delete, and the Hidden album and Recently Deleted are excluded. `photos_export` saves full-quality files into an iCloud Drive folder, and only when the iCloud Drive service allows changes.
+* **Changes**, when allowed: create albums, add to your albums, and set favorites. There's no delete, and the Hidden album and Recently Deleted are excluded.
+* **Export has its own switch, Allow export** (off by default). It offers `photos_export`, which saves full-quality copies into the **Photos Export** folder in iCloud Drive and nowhere else. It works with changes off for both Photos and iCloud Drive, never replaces a file, and doesn't touch the library. The copies keep their metadata, including location.
 
 ### Mail
 
@@ -71,7 +72,7 @@ It's a **LaunchAgent, not a LaunchDaemon**, on purpose. EventKit, the privacy pe
 
 Each module's button opens the settings pane that fixes its current problem: **Open iCloud Settings…** when iCloud Drive is off, **Open Spotlight Settings…** when Spotlight isn't indexing it, and **Open Privacy Settings…** when a permission is missing.
 
-When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay. A module whose health check reports `blocking` (something on the Mac must be fixed first) is withheld the same way until a later check passes; the agent checks every 60 seconds and whenever the app asks for status. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
+When a service is turned off, its tools disappear from `tools/list`. When changes are turned off, only its read-only tools stay (and `photos_export`, if **Allow export** is on). A module whose health check reports `blocking` (something on the Mac must be fixed first) is withheld the same way until a later check passes; the agent checks every 60 seconds and whenever the app asks for status. Settings live in `~/Library/Application Support/icloud-mcp-bridge/settings.json`, and the agent reloads them when the app saves.
 
 Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`, in the Mac's time zone), or as a bare date. Calendars and lists can be referenced by id or by an exact name, as long as the name is unique.
 
@@ -86,6 +87,7 @@ Dates are accepted as ISO 8601 with an offset, as local time (`2026-12-11T14:00`
 1. Create a target (for example `Sources/DriveModule`) that depends on `BridgeCore`, and implement `BridgeModule`:
    * `id`, `displayName` and `symbolName`
    * `tools`: MCP tool JSON, where `readOnlyHint: true` marks read tools
+   * `exportTools` (optional): names of tools that only save copies elsewhere; they get their own **Allow export** switch
    * `call`
    * `health()`, which reports the permission and iCloud status
    * `requestAccess()`

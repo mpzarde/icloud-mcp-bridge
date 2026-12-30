@@ -51,6 +51,7 @@ public final class SystemModule: BridgeModule, @unchecked Sendable {
             let s = registry.settings(for: module)
             var entry: [String: Any] = ["id": module.id, "name": module.displayName, "enabled": s.enabled,
                                         "changes_allowed": s.allowWrites]
+            if !module.exportTools.isEmpty { entry["export_allowed"] = s.allowExport }
             if s.enabled {
                 let health = await module.health()
                 entry["state"] = health.state.rawValue

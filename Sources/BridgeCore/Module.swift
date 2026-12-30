@@ -78,6 +78,9 @@ public protocol BridgeModule: AnyObject, Sendable {
     var defaultEnabled: Bool { get }
     var defaultAllowWrites: Bool { get }
     var tools: [ToolSpec] { get }
+    /// Names of tools that only save new files outside the service, e.g. photos_export.
+    /// They follow the "Allow export" switch (off by default) instead of "Allow changes".
+    var exportTools: Set<String> { get }
     /// Added to the MCP initialize instructions when the module is enabled.
     var instructions: String { get }
     /// x-apple.systempreferences: URL of the privacy pane that controls this module, if any.
@@ -93,6 +96,7 @@ public extension BridgeModule {
     var isCore: Bool { false }
     var defaultEnabled: Bool { true }
     var defaultAllowWrites: Bool { true }
+    var exportTools: Set<String> { [] }
     var instructions: String { "" }
     var privacySettingsURL: String? { nil }
     func requestAccess() async -> ModuleHealth { await health() }
@@ -133,7 +137,8 @@ public final class ModuleRegistry: @unchecked Sendable {
     public func settings(for module: BridgeModule) -> ModuleSettings {
         let stored = currentSettings.modules[module.id]
         let enabled = module.isCore || (stored?.enabled ?? module.defaultEnabled)
-        return ModuleSettings(enabled: enabled, allowWrites: stored?.allowWrites ?? module.defaultAllowWrites)
+        return ModuleSettings(enabled: enabled, allowWrites: stored?.allowWrites ?? module.defaultAllowWrites,
+                              allowExport: stored?.allowExport ?? false)
     }
 
     public func module(id: String) -> BridgeModule? { modules.first { $0.id == id } }
@@ -165,7 +170,9 @@ public final class ModuleRegistry: @unchecked Sendable {
 
     private func isExposed(_ tool: ToolSpec, in module: BridgeModule) -> Bool {
         let s = settings(for: module)
-        return s.enabled && blockedReason(module) == nil && (s.allowWrites || !tool.isWrite)
+        guard s.enabled && blockedReason(module) == nil else { return false }
+        if module.exportTools.contains(tool.name) { return s.allowExport }
+        return s.allowWrites || !tool.isWrite
     }
 
     public func toolDefinitions() -> [[String: Any]] {
@@ -186,6 +193,9 @@ public final class ModuleRegistry: @unchecked Sendable {
             let s = settings(for: module)
             if s.enabled, let reason = blockedReason(module) {
                 return .unavailable("\(module.displayName) is unavailable until this is fixed on the Mac: \(reason)")
+            }
+            if s.enabled && module.exportTools.contains(name) {
+                return .unavailable("Export is turned off. To use \(name), turn on Allow export for \(module.displayName) in \(BridgeInfo.name).")
             }
             return .unavailable(s.enabled
                 ? "\(name) changes data, and changes are turned off for \(module.displayName) in \(BridgeInfo.name)."
