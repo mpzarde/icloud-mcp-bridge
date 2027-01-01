@@ -211,7 +211,7 @@ struct MailAccountView: View {
             }
             HStack(spacing: 8) {
                 Button("Save & Test") {
-                    model.saveMail(mail, password: password.trimmingCharacters(in: .whitespaces))
+                    model.saveMail(mail, password: password.trimmingCharacters(in: .whitespacesAndNewlines))
                     password = ""
                 }
                 .disabled(mail.address.trimmingCharacters(in: .whitespaces).isEmpty)
